@@ -5508,3 +5508,40 @@ the plane's fit with it, and the image isn't read as outlined dots at all (the t
 outlined dots on a scale with a band over two clusters, read through it (the note, s 0.5x, recall and precision
 under it), and the band drawn under the dots, left alone. Without the reading it fails; with any ratio taken as a
 layer, the band under the dots is read through (1.02).
+
+#### step1's dots by the dark lines: a noisy PNG read with its colors as decoded (2026-11-28)
+
+step1 is a PNG with JPEG-like noise (13.7% of the background pixels near marks slightly off), so noisy color matching
+turns on by itself, and with it the chroma restoration (`jpeg.js restoreChroma`, a guided filter of chroma on luma).
+Where three colors meet, as blue dots, red rings, a dark curve and the bands do here, the filter has no one line
+from luma to chroma to follow and moves clean colors off their family's line: a blue dot's pixel by the curve, 112,
+161, 225 as decoded, became 126, 157, 208, other ink, masked. Of the 45 misses, 24 lay by the dark curves or the
+dashed line.
+
+Tried and measured:
+- The mask's dilation around other ink narrowed (the blur term 1 or 0): 2 or 3 more dots. Not the cause.
+- Flat pixels kept from restoration: no gain; few of a dot's pixels are flat.
+- Restoration off everywhere (full bench): step1 +26 dots, but tegner, reward, kite1, bread2 and both large-dots
+  JPEGs failed outright, and beeswarm-boxplot, prot-cath-chris and dots-random.jpg collapsed. Rejected.
+- Telling real JPEGs from noisy PNGs by chroma subsampling (high-frequency chroma against luma): it measured the
+  noise, not the subsampling. Abandoned. (The bench's JPEGs are 4:2:0 except bread2, 4:4:4, by their SOF headers.)
+- The image as decoded competing with exact colors and with the restored image on equal terms: expression, a clean
+  PNG whose exact reading is right, switched to spurious near-white families. Rejected.
+
+So the reading as decoded is tried only after the restored one has won over exact colors (`extract.js
+scanFamilies`): the image as decoded is scanned with JPEG tolerances, a third scan, and kept when it finds as many
+fittable families and its dots hold at least `EXPLAINED_MARGIN` (0.02) more of the ink (`inkExplained`: pixels more
+than 30 units from the page with D ≥ 0.5 in some fittable family). step1: 0.257 against 0.194, kept. The bench's
+other noisy PNGs (gc, kite1, tegner, beeswarm-boxplot) find no family as decoded, so they keep the restoration; a
+JPEG file is restored as before. The scan returns `restored` and `explained`; the app's note and the box's hint say
+the colors were left as decoded, with both shares, and the sample caption says "chroma restored" only when they were.
+
+Full benchmark: only step1's row changed, 132 → 161 found for 175, P 0.985 → 0.963, R 0.743 → 0.886 (misses 45 →
+20, extras 2 → 6), RMSE 0.30 → 0.43 px; misses 1188 → 1163, extras 481 → 485 in all. Time +6% summed (2986 → 3161
+s): the third scan costs the noisy PNGs that switch 20–60% (gc 30.7 → 50.2 s, kite1 24.8 → 33.6, tegner 17.7 →
+24.3, step1 14.9 → 20.2, beeswarm-boxplot 118.8 → 139.5). Of the 19 misses left (match within 3 px), 8 blue dots
+and 11 rings: 12 lie under the dark curves, a quarter to half of the disc dark ink and 0.73–1.0 of it masked;
+6 at the bands' edges, mostly masked; one in a stack. In the app: 161 dots, 48 flagged, the note in Details, no
+console errors. Tests: step1 kept as decoded (`restored` false, the image itself as `work`, ink held 0.03 or more
+above the restored reading, recall 0.85), and the progress of a clean image's scans; with the restoration always
+kept, the step1 test fails.

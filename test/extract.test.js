@@ -35,17 +35,19 @@ test('scanFamilies: exact colors on the image as it is; noisy matching on its ch
     assert.equal(jpeg.switched, false);
 });
 
-test('scanFamilies with tryNoisy: both scans run, each on half the progress, and exact colors keep a clean image', () => {
+test('scanFamilies with tryNoisy: the scans run, each on a third of the progress, and exact colors keep a clean image', () => {
     const seen = [];
     const scan = scanFamilies(sparse.image, { tryNoisy: true, onProgress: (label, fraction) => seen.push({ label, fraction }) });
-    // the noisy scan finds the same one family, not more
+    // the noisy scan, restored, finds the same one family, not more (so the image as decoded isn't scanned again)
     assert.equal(scan.switched, false);
+    assert.equal(scan.restored, false);
     assert.equal(scan.work, sparse.image);
     const noisy = seen.filter(s => s.label.startsWith('Trying noisy color matching: '));
     const first = seen.filter(s => !noisy.includes(s));
     assert.ok(first.length > 0 && noisy.length > 0);
-    assert.ok(first.every(s => s.fraction >= 0 && s.fraction <= 0.5), 'the exact scan fills the first half');
-    assert.ok(noisy.every(s => s.fraction >= 0.5 && s.fraction <= 1), 'the noisy scan the second');
+    assert.ok(first.every(s => s.fraction >= 0 && s.fraction <= 1 / 3), 'the exact scan fills the first third');
+    assert.ok(noisy.every(s => s.fraction >= 1 / 3 && s.fraction <= 1), 'the noisy scans the rest');
+    assert.ok(noisy.slice(0, -1).every(s => s.fraction <= 2 / 3), 'one noisy scan, then done');
     assert.equal(seen.at(-1).fraction, 1);
     for (let i = 1; i < seen.length; i++)
         assert.ok(seen[i].fraction >= seen[i - 1].fraction - 1e-12, `progress goes forward (${seen[i - 1].fraction} then ${seen[i].fraction})`);

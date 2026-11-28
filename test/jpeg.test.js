@@ -126,7 +126,12 @@ test('regression: a PNG with JPEG noise is analyzed as a JPEG when fewer familie
     assert.equal(scan.switched, true);
     assert.equal(scan.exact, 1);
     assert.equal(scan.found, 2);
-    assert.notEqual(scan.work, image, 'analyzed with its chroma restored');
+    // as decoded, not restored: restoring moved its blue dots' colors off their line by the dark curve, the dashed
+    // line and the red rings (112, 161, 225 to 126, 157, 208), and they were masked; its two families then held 0.194
+    // of the ink, as decoded 0.257
+    assert.equal(scan.restored, false);
+    assert.equal(scan.work, image, 'analyzed as decoded');
+    assert.ok(scan.explained[1] > scan.explained[0] + 0.03, `ink held: restored ${scan.explained[0]}, as decoded ${scan.explained[1]}`);
     const results = extractAll(image, false);
     assert.equal(results.length, 2);
     assert.ok(results.every(r => r.jpegAuto));
@@ -134,8 +139,8 @@ test('regression: a PNG with JPEG noise is analyzed as a JPEG when fewer familie
     const red = results.find(r => r.est.style.color[0] > r.est.style.color[2]);
     assert.ok(Math.abs(blue.fit.radius - 5.45) < 0.5, `blue radius ${blue.fit.radius}`);
     assert.ok(Math.abs(red.fit.radius - 6.3) < 0.6, `ring radius ${red.fit.radius}`);
-    // measured: 73 blue dots and 55 rings, 128 for 175 by hand (those under the curve and the dashed line are missed)
+    // measured: 130 for 175 by hand with its chroma restored (R 0.743); as decoded 156 (R 0.886)
     const truth = readTruthJson(`${PLOS}truth/${STEP1}.json`);
     const r = groupRow('step1', truth.dots, results, 0);
-    assert.ok(r.precision >= 0.95 && r.recall >= 0.68, `precision ${r.precision}, recall ${r.recall}, found ${r.found}`);
+    assert.ok(r.precision >= 0.95 && r.recall >= 0.85, `precision ${r.precision}, recall ${r.recall}, found ${r.found}`);
 });

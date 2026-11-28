@@ -4,6 +4,8 @@
 // at once (extractAll). Both take them from here, so that the bench measures what the app does.
 
 import { estimateFamilies } from './families.js';
+import { backgroundColor } from './scan.js';
+import { colorDistance } from './image.js';
 import { restoreChroma, jpegNoise } from './jpeg.js';
 import { detectAxes, plotBounds, clipEdges, backgroundColors } from './axes.js';
 import { annotationBoxes } from './annotations.js';
@@ -26,10 +28,31 @@ const PLOT_MIN_INK = 0.01; // share of the family's ink that lies within the plo
 // … its ink being the pixels its count image gives half a dot or more: the same image gave 0.1 or less to 8,000
 // pixels of the gridlines' rims inside the plot, grays between the panel's and the page's
 const INK_MIN_COUNT = 0.5;
+const INK_MIN_DISTANCE = 30; // 0–255 units (RGB distance) from the page: ink, for inkExplained
+const EXPLAINED_MARGIN = 0.02; // of the ink: how much more the image as decoded must explain to be kept unrestored
 
 // families with a radius: what can be fitted
 function fittable(prepared) {
     return prepared.estimates.filter(e => e.style?.radius).length;
+}
+
+// The share of the image's ink (pixels farther than INK_MIN_DISTANCE from the page) that the fittable families' dots
+// hold (their D at INK_MIN_COUNT or more), 0–1: of two readings with as many families, the one that explains more of
+// the image. O(pixels · families).
+function inkExplained(prepared) {
+    const { width, height, data } = prepared.image;
+    const B = backgroundColor(prepared.image).color;
+    const fits = prepared.estimates.filter(e => e.style?.radius && e.D);
+    let ink = 0;
+    let held = 0;
+    for (let p = 0; p < width * height; p++) {
+        if (colorDistance([data[4 * p], data[4 * p + 1], data[4 * p + 2]], B) < INK_MIN_DISTANCE)
+            continue;
+        ink++;
+        if (fits.some(e => e.D[p] >= INK_MIN_COUNT))
+            held++;
+    }
+    return ink ? held / ink : 0;
 }
 
 // The scan's result without the families that have no ink inside the plot (PLOT_MIN_INK). As it is when the axes
@@ -62,11 +85,22 @@ function insidePlot(prepared, bounds) {
  * The scan for an image's dot families (families.js estimateFamilies), with the choice of color matching.
  *
  * A PNG made from a JPEG (a screenshot of a web figure) fails the exact-color tests. With `tryNoisy`, which the
- * caller sets for an image that has JPEG noise (jpeg.js jpegNoise) and isn't a JPEG file, the image is scanned a
- * second time with its chroma restored and noisy color matching, and that scan wins when it finds more families
- * with a radius (all of them, when none shows with exact colors). Not whenever the noise shows: restoring chroma
- * cost pathogen precision (0.972 → 0.637), which worked as it was. A family counts once it has a radius: without
- * one it can't be fitted (step1: the blue dots, radius unknown with exact colors, 5.4 px with noisy matching).
+ * caller sets for an image that has JPEG noise (jpeg.js jpegNoise) and isn't a JPEG file, the image is scanned again
+ * with noisy color matching, and that scan wins when it finds more families with a radius (all of them, when none
+ * shows with exact colors). Not whenever the noise shows: restoring chroma cost pathogen precision (0.972 → 0.637),
+ * which worked as it was. A family counts once it has a radius: without one it can't be fitted (step1: the blue dots,
+ * radius unknown with exact colors, 5.4 px with noisy matching).
+ *
+ * When the noisy scan with the chroma restored wins, it is made again on the image as decoded, which is kept instead
+ * when it finds as many families whose dots hold more of the ink (inkExplained, by EXPLAINED_MARGIN). A JPEG file's color is stored at half
+ * resolution and bleeds across edges, but a PNG with JPEG noise may not have that, and where three colors meet the
+ * restoration moves clean colors off their families' lines: step1's blue dots under its bands, (112, 161, 225) as
+ * decoded and exactly what the band predicts, went to (126, 157, 208) and were masked, near its dark curve, dashed
+ * line and red rings (as decoded, its two families hold 0.257 of the ink against 0.194; R 0.743 → 0.886). On the
+ * bench's other noisy PNGs that switch (tegner, reward, kite1, beeswarm-boxplot, gc, healer, culicine) the image as
+ * decoded shows no family with a radius, and they are restored as before. Only then, not against exact colors: as
+ * decoded, expression's page read as two near-white families, one given its dots' radius, so it "found" two families
+ * where exact colors found one (and its red dots, at 5.5 px, then failed for the one with no radius).
  *
  * With the plot's `bounds`, a family whose ink lies beyond them is left out (insidePlot).
  *
@@ -79,28 +113,39 @@ function insidePlot(prepared, bounds) {
  * @param {(label: string, fraction: number) => void} [opts.onProgress]  what is being done and the share of the
  *   whole done (0–1)
  * @returns {{work: RgbaImage, prepared: {image: RgbaImage, layers: object|null, estimates: Estimate[]},
- *            switched: boolean, exact?: number, found?: number}}
+ *            switched: boolean, restored: boolean, exact?: number, found?: number, explained?: number[]}}
  *   work: the image as analyzed (the source, or its chroma restored); prepared: estimateFamilies' result on it;
- *   switched: the noisy scan won, with `found` fittable families against `exact`
+ *   switched: the noisy scan won, with `found` fittable families against `exact`; restored: work is the chroma
+ *   restored; explained: inkExplained of the noisy scan restored and as decoded (0–1)
  */
 export function scanFamilies(source, opts = {}) {
     const { jpeg = false, tryNoisy = false } = opts;
     const report = opts.onProgress ?? (() => {});
-    // the noisy pass takes about as long as the first (beeswarm-boxplot: 19 s and 33 s), so each gets half the bar
-    const share = tryNoisy ? 0.5 : 1;
+    // the noisy passes take about as long as the first (beeswarm-boxplot: 19 s and 33 s), so each gets a third of the
+    // bar (the third is made only when the second wins)
+    const share = tryNoisy ? 1 / 3 : 1;
     const work = jpeg ? restoreChroma(source) : source;
     const prepared = insidePlot(estimateFamilies(work, { jpeg, bounds: opts.bounds, onProgress: (label, f) => report(label, share * f) }), opts.bounds);
     if (!tryNoisy)
-        return { work, prepared, switched: false };
-    const restored = restoreChroma(source);
-    const noisy = insidePlot(estimateFamilies(restored, {
+        return { work, prepared, switched: false, restored: jpeg };
+    const pass = (image, k) => insidePlot(estimateFamilies(image, {
         jpeg: true,
         bounds: opts.bounds,
-        onProgress: (label, f) => report(`Trying noisy color matching: ${label.charAt(0).toLowerCase()}${label.slice(1)}`, 0.5 + 0.5 * f),
+        onProgress: (label, f) => report(`Trying noisy color matching: ${label.charAt(0).toLowerCase()}${label.slice(1)}`, share * (k + f)),
     }), opts.bounds);
     const exact = fittable(prepared);
+    const restored = restoreChroma(source);
+    const noisy = pass(restored, 1);
     const found = fittable(noisy);
-    return found > exact ? { work: restored, prepared: noisy, switched: true, exact, found } : { work, prepared, switched: false };
+    if (found <= exact) {
+        report('Trying noisy color matching: done', 1);
+        return { work, prepared, switched: false, restored: false };
+    }
+    // the noisy scan as decoded, in its place if it finds as many families holding more of the ink
+    const plain = pass(source, 2);
+    const explained = [inkExplained(noisy), fittable(plain) === found ? inkExplained(plain) : 0];
+    const asDecoded = explained[1] >= explained[0] + EXPLAINED_MARGIN;
+    return { work: asDecoded ? source : restored, prepared: asDecoded ? plain : noisy, switched: true, restored: !asDecoded, exact, found, explained };
 }
 
 /**

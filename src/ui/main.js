@@ -81,6 +81,7 @@ const state = {
     noise: null, // jpegNoise of the image
     jpegAuto: false, // JPEG mode was turned on because no family showed with exact colors and the image has JPEG noise
     jpegFile: false, // the file is a JPEG
+    restored: false, // state.work is the image's chroma restored (src/core/jpeg.js)
     work: null, // the image the analysis sees: for a JPEG, its chroma restored (src/core/jpeg.js); else the image
     base: null, // state.work with any translucent layer over the dots divided out (src/core/background.js)
     hash: null,
@@ -628,10 +629,12 @@ async function analyze({ auto = false } = {}) {
         return false;
     const { prepared } = scan;
     if (scan.switched) {
-        setJpeg(true, true);
-        const note = scan.exact
+        setJpeg(true, true, scan.restored);
+        const pct = v => `${Math.round(100 * v)}%`;
+        const note = (scan.exact
             ? `Noisy color matching found more dot families than exact colors (${scan.found} against ${scan.exact}), and the image has JPEG-like noise (${noiseText()}), so it was turned on.`
-            : `No dot family with a radius showed with exact colors, and the image has JPEG-like noise (${noiseText()}), so noisy color matching was turned on.`;
+            : `No dot family with a radius showed with exact colors, and the image has JPEG-like noise (${noiseText()}), so noisy color matching was turned on.`)
+            + (scan.restored ? '' : ` Its colors were left as decoded, not restored along edges as for a JPEG: so the dots hold more of the ink (${pct(scan.explained[1])} against ${pct(scan.explained[0])}).`);
         for (const e of prepared.estimates)
             e.notes = [note, ...e.notes];
     }
@@ -917,7 +920,7 @@ function renderSample() {
         c.style.width = c.style.height = `${SAMPLE_SIZE}px`;
         c.getContext('2d').putImageData(data, 0, 0);
     }
-    $('sample-caption').textContent = `Dot at ${dot.cx.toFixed(1)}, ${dot.cy.toFixed(1)} px: ${SCALE_CAPTION[est.scale] ?? 'image'}${state.jpeg ? ' (chroma restored)' : ''}, model, |difference| × ${SAMPLE_DIFF_GAIN} (mean ${(sumDiff / (size * size)).toFixed(2)}, max ${maxDiff.toFixed(1)}, 0–255)`;
+    $('sample-caption').textContent = `Dot at ${dot.cx.toFixed(1)}, ${dot.cy.toFixed(1)} px: ${SCALE_CAPTION[est.scale] ?? 'image'}${state.restored ? ' (chroma restored)' : ''}, model, |difference| × ${SAMPLE_DIFF_GAIN} (mean ${(sumDiff / (size * size)).toFixed(2)}, max ${maxDiff.toFixed(1)}, 0–255)`;
 }
 
 function renderLayersPanel() {
@@ -1660,10 +1663,12 @@ function noiseText() {
     return `${(100 * state.noise.fraction).toFixed(state.noise.fraction < 0.01 ? 2 : 1)}% of the background pixels near marks are slightly off`;
 }
 
-function setJpeg(jpeg, auto = false) {
+// noisy color matching on or off; on, the chroma is restored unless the scan found the image better as decoded
+function setJpeg(jpeg, auto = false, restored = jpeg) {
     state.jpeg = jpeg;
     state.jpegAuto = jpeg && auto;
-    state.work = jpeg ? restoreChroma(state.image) : state.image;
+    state.restored = jpeg && restored;
+    state.work = state.restored ? restoreChroma(state.image) : state.image;
     state.base = null;
     $('jpeg').checked = jpeg;
     const kind = state.jpegAuto ? ', JPEG-like noise' : jpeg ? ', JPEG' : '';
@@ -1673,7 +1678,7 @@ function setJpeg(jpeg, auto = false) {
     // why the box is set as it is, beside it, where it can be changed
     const hint = $('noise-hint');
     hint.textContent = !state.image ? ''
-        : state.jpegAuto ? `On by itself: it finds more dot families than exact colors do, and the image has JPEG-like noise (${noiseText()}).`
+        : state.jpegAuto ? `On by itself: it finds more dot families than exact colors do, and the image has JPEG-like noise (${noiseText()}).${state.restored ? '' : ' Its colors are left as decoded: the dots hold more of the ink so.'}`
         : jpeg && state.jpegFile ? 'On: the file is a JPEG.'
         : !jpeg && state.noise?.likely ? `The image has JPEG-like noise (${noiseText()}): try this if dots are missed.`
         : '';

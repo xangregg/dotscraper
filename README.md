@@ -46,6 +46,8 @@ the axes turn positions into data values. Everything runs in the browser, with t
    *Noisy color matching*, for JPEGs and screenshots, widens the tolerances and first restores the colors along
    edges: a JPEG stores color at half resolution, so it bleeds across them, and the sharper brightness guides it
    back. The app also tries it by itself when an image shows JPEG noise, and keeps it if it finds more families.
+   For such an image it also reads the colors as decoded, unrestored, and keeps them if the same families then
+   hold noticeably more of the ink: the restoration can misplace colors where three meet.
 3. **Each family's style.** The radius is the median of the whole dots standing alone, or else comes from the
    shapes. The edge blur is fitted to the profile across those dots' edges. For translucent dots, the plateaus'
    colors give the transparency α and the full color c: with n dots stacked, the color is c + (page − c)(1 − α)ⁿ,
