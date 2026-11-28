@@ -32,13 +32,15 @@ function scaleColor(s) {
 }
 
 // Outlined dots in drawing order: each a fill disc to the ring's middle, then a dark ring, both translucent, over
-// white with gridlines; exact area coverage, no blur
-function outlinedImage(dots, { ringColor = RING_COLOR, fillAlpha = FILL_ALPHA, colorOf = scaleColor, glyph = null } = {}) {
+// white with gridlines; exact area coverage, no blur. A band ({x0, x1, y0, y1, color, alpha}: px, 0–255, 0–1) is
+// drawn over the gridlines, under the dots.
+function outlinedImage(dots, { ringColor = RING_COLOR, fillAlpha = FILL_ALPHA, colorOf = scaleColor, glyph = null, band = null } = {}) {
     const img = new Float32Array(3 * W * H);
     for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
             const g = x % GRID_STEP < 2 || y % GRID_STEP < 2 ? GRID_GRAY : 255;
-            img.fill(g, 3 * (y * W + x), 3 * (y * W + x) + 3);
+            for (let ch = 0; ch < 3; ch++)
+                img[3 * (y * W + x) + ch] = band && x >= band.x0 && x < band.x1 && y >= band.y0 && y < band.y1 ? g + band.alpha * (band.color[ch] - g) : g;
         }
     }
     const inner = RADIUS - RING_WIDTH;
@@ -187,6 +189,39 @@ test('outlined dots whose fills vary are fitted by their rings, in drawing order
     // clusters of 5 hide some rings almost entirely under two or three fills (0.25 or less of their ink shows)
     assert.ok(m.recall >= 0.9, `recall ${m.recall} (${fit.length} found of ${dots.length})`);
     assert.ok(m.precision >= 0.95, `precision ${m.precision}`);
+});
+
+// A band drawn over some of the dots, its color in the scale's plane as pathogen's is (0.5 and 0.9 of scaleColor's
+// offsets). A band off the plane, or one whose flat pixels outnumber the fills' several times (here over rows 85–190),
+// takes the plane's fit with it, and no outlined dots are found.
+const LAYER = { x0: 15, x1: 200, y0: 90, y1: 130, color: [199, 55, 51], alpha: 0.45 };
+const inLayer = d => d.x > LAYER.x0 + RADIUS && d.x < LAYER.x1 - RADIUS && d.y > LAYER.y0 + RADIUS && d.y < LAYER.y1 - RADIUS;
+
+test('regression: outlined dots under a translucent band drawn over them are read through it (pathogen)', () => {
+    // Two of the scene's clusters under the band, the isolated row above it. Under it a ring reads 0.55 as dark as
+    // the isolated rings. before: no layer was looked for on this path
+    const dots = scene();
+    const image = outlinedImage(dots);
+    for (let y = LAYER.y0; y < LAYER.y1; y++) {
+        for (let x = LAYER.x0; x < LAYER.x1; x++) {
+            for (let ch = 0; ch < 3; ch++) {
+                const p = 4 * (y * W + x) + ch;
+                image.data[p] = Math.round(image.data[p] + LAYER.alpha * (LAYER.color[ch] - image.data[p]));
+            }
+        }
+    }
+    const { estimates } = estimateFamilies(image);
+    assert.equal(estimates.length, 1);
+    assert.ok(estimates[0].notes.some(n => /A translucent layer of color .* letting about 5\d% /.test(n)), estimates[0].notes.join(' '));
+    const fit = extractAll(image)[0].fit.dots;
+    const under = dots.filter(inLayer);
+    const m = matchDots(under, fit.filter(inLayer), RADIUS / 2);
+    assert.ok(m.recall >= 0.85, `recall under the band ${m.recall} (${under.length} dots)`);
+    assert.ok(m.precision >= 0.9, `precision under the band ${m.precision}`);
+    // the band drawn under the dots leaves their rings as dark as the isolated ones': nothing is read through it
+    const below = estimateFamilies(outlinedImage(dots, { band: LAYER })).estimates;
+    assert.equal(below.length, 1);
+    assert.ok(!below[0].notes.some(n => /translucent layer/.test(n)), below[0].notes.join(' '));
 });
 
 test('regression: refitNear keeps outlined dots in drawing order and puts an added one where it belongs', () => {

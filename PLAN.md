@@ -5383,7 +5383,8 @@ mark kept through the refit), the copied table; no console errors.
 
 The next item was to be dots crossed by a line or curve in their own color. Measured first, it isn't what loses them:
 of step1's 48 misses, 43 are red hollow rings under the blue band drawn over them and the dark curves, about 80%
-unread in their family's reading (a band over the dots, like pathogen's, left for now); of fibers-distance's 9, 4 are
+unread in their family's reading (a band over the dots, like pathogen's, left for now; wrong, measured again
+2026-11-28 below: 28 blue dots and 17 rings, and no band left undivided); of fibers-distance's 9, 4 are
 on its line, and all are at least 88% masked because the family is read as opaque (its note has the trade-off with
 fanc2); of aerobic's 55, 7 lie near the dashed diagonal, which is in no dot's color; of cycle's 52, about 10 are on
 the smoother, which isn't masked (it reads as ring ink), and about 42 are rings stacked two to four deep in columns.
@@ -5460,3 +5461,50 @@ picked by hand); misses 897 → 871, extras 406 the same; time the same (2716 �
 families, each "opaque, r 8.6", 197 found, 31 flagged, no console errors. Tests: green dots each under two blue ones
 12 px away at 0° and 70° (arcs 0.44), with 4 blue dots alone: a family of 10 (none counted without the rule); the
 aerobic test now asks for seven families, recall 0.85 and 22 red dots matched. 406 tests pass.
+
+#### A band over outlined dots: the rings read through it (2026-11-28)
+
+Taken up after step1 seemed a second case of pathogen's band over the dots. It isn't. step1's two bands are divided
+out already (2026-11-16), and of its 45 misses 28 are blue dots and 17 rings by truth family. 24 of the 45 lie by
+the dark curve or the dashed line, masked; most of the rest are at the bands' edges or in stacks, where the colors
+divided out fall off the family's line (a blue dot under the red band two deep: 163, 128, 147, undone to 147, 160,
+200 for the family's 149, 185, 234) and are masked as other ink.
+
+pathogen's band is the gap: outlined dots return from `estimateFamilies` before `shadedRegions` runs, so no layer was
+looked for. Its 30 misses (hand truth) all lie in or at the edge of the purple band (199, 127, 177 over white),
+and the band itself is unmasked. A dot under it, 195, 110, 143, is the band plus 0.65 of a pale orange fill's offset
+from the page; read as a fill over the band it would need a mauve the scale doesn't have. In the ring image P the
+band's own color reads 0 (P(B₂) = −0.002: it lies in the fill plane, which is fitted on every saturated flat pixel,
+the band's 6–9 thousand among them), so the fills can't tell over from under there; the rings can: under a layer a
+ring reads P₀ + s·(P − P₀).
+
+Ceilings measured with the band hard-coded:
+- Divided out of the image first (`removeOverlays`, s 0.55, 0.62, 0.7): the outline reading changed. Without the
+  band the fills found no plane, and the image read as 4 fill colors (434 found, 430 right, at 0.62) or as opaque
+  dots (55 at 0.55 and 0.7). In the band 34 of its 41 were found at 0.62 (16 before).
+- In P only, the plane and the isolated rings kept: P = P₀ + (P − P₀)/s under the band, but on its edge. At 0.55,
+  0.62 and 0.7: 488, 488 and 485 found, 475–478 right (463 before), R 0.963–0.970; 30–31 of the band's 41.
+
+So the reading is the second (`families.js ringsUnderLayers`): when outlined dots are found, the regions of the
+image are found as for the other families (`backgroundRegions`, page pass, no families), with regionColors'
+tolerance 10 for this call (the band's flat pixels are 0.6 its exact color; within 3 units it kept 818 px after the
+opening by 0.75 r, under the 1500 asked; within 10, 3862). Each region's s is the median of its ring cores' P (a
+pixel at least as dark as both neighbors across it, 0.03 above the lighter, between 0.08, above the gridlines' 0.08,
+and ink's 0.8) over that of the isolated rings (pathogen: 0.179 over 0.324, s 0.54; the median over every ring core
+outside the band, 0.307, mixed in the gridlines). From 0.1 to 0.85 it is a layer over the rings, and P is read
+through it, the rings measured again; at about 1 it is under them (the test's band under the dots: 1.02). The note
+says the layer's color, how much shows through and that the rings were read through it.
+
+Full benchmark: only pathogen's two rows changed. Hand truth: 468 → 488 found for 493, P 0.989 → 0.975, R 0.939 →
+0.966 (misses 30 → 17: 13 in the band, most 0.6 or more masked by the black line and its edges, 4 in the stacks at
+0). Data truth: 468 → 488 for 583, P 0.972 → 0.971, R 0.780 → 0.813: the 7 more "extras" by hand truth, 6 of them in
+the stacks at 0, are real dots there (the fill α, measured again with the pairs under the band, went 0.73 → 0.74).
+Time the same in all (2710 → 2657 s summed). In the app: 488 dots, 77 flagged, the note in Details, no console
+errors (after refreshing the browser's cached modules: it first ran the old families.js and gave 468).
+
+Limits: a band whose color is off the fills' plane, or whose flat pixels outnumber the fills' several times, takes
+the plane's fit with it, and the image isn't read as outlined dots at all (the test's band over rows 85–190 of the
+360 × 240 scene: no plane; 185 × 40 px: found). pathogen's band happens to lie in its plane. Tests: the scene of
+outlined dots on a scale with a band over two clusters, read through it (the note, s 0.5x, recall and precision
+under it), and the band drawn under the dots, left alone. Without the reading it fails; with any ratio taken as a
+layer, the band under the dots is read through (1.02).

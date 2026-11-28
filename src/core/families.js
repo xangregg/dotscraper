@@ -12,11 +12,25 @@ import { estimateStyle, NO_ISOLATED_NOTE, opaqueFamilyEstimate } from './style.j
 import { backgroundRegions, removeOverlays } from './background.js';
 import { unmixEstimates } from './unmix.js';
 import { annotationBoxes } from './annotations.js';
+import { median } from './stats.js';
 import { findColormap, rayImage, opaqueImage, colormapCandidate } from './colormap.js';
-import { findOutlines, findHueOutlines, findPaletteOutlines, fillFamilies, outlinesInP, findHollowRings } from './outline.js';
+import { findOutlines, findHueOutlines, findPaletteOutlines, fillFamilies, outlinesInP, findHollowRings, planeValue } from './outline.js';
 
 const T_BLACK = 255 * Math.sqrt(3); // t of black from white along the gray line: the outline fit's units
 const OUTLINE_MASK_DILATE = 1; // px around what can't be read (P_bg above outline.js MASK_BG)
+// A translucent layer over outlined dots (pathogen: a purple band, 199, 127, 177, over the gray rings): its own color
+// can lie in the fills' plane, so it reads as a fill there, and the rings under it read s times as dark (P = P₀ +
+// s·(P_ring − P₀)). The rings tell it: the median of their cores' P under a region against the isolated rings'. A
+// band under the dots leaves the rings as they are (ratio about 1). The region's pixels are about as noisy as a
+// JPEG's (pathogen: 0.6 of the band's flat pixels are its exact color; within regionColors' usual 3 units, the band
+// opened by a dot's 0.75 r keeps 818 px, under the 1500 asked; within 10, 3862).
+const RING_LAYER_TOL = 10; // 0–255 units from the region's color, for its area (background.js regionColors)
+const RING_LAYER_MAX_S = 0.85; // a ratio of the rings' cores above this is a band under them, or none
+const RING_LAYER_MIN_S = 0.1; // … and below this nothing shows through it
+const RING_LAYER_MIN_CORES = 100; // ring-core pixels under the region, to read its ratio
+const CORE_MIN_P = 0.08; // a core is at least this dark (pathogen's gridlines, 234 on 255, read 0.08) …
+const CORE_MAX_P = 0.8; // … and lighter than ink (outline.js MASK_INK)
+const CORE_RISE = 0.03; // … and above the lower of its two neighbors across it by this much
 const DEFAULT_RADIUS = 5; // px, for the region test when no family has a radius yet
 // The hue-outline reading (outline.js findHueOutlines, after colormap.js finds opaque fills on a scale) sees outlines
 // darker than each fill; dots of a few discrete fills in one dark stroke look like that too (engagement1: five blues
@@ -150,7 +164,86 @@ function colormapEstimate(scan, jpeg) {
 function outlineEstimate(image) {
     const background = backgroundColor(image);
     const found = findOutlines(image, background.color);
-    return found && outlinedEstimate(image, background, found);
+    if (!found)
+        return null;
+    const layered = ringsUnderLayers(image, background.color, found);
+    const est = outlinedEstimate(image, background, layered?.found ?? found);
+    if (layered)
+        est.notes.push(...layered.notes);
+    return est;
+}
+
+// The rings read again through translucent layers drawn over them (RING_LAYER_TOL): each region the rings under it
+// show as a share s of the isolated rings' darkness has P read as P₀ + (P − P₀) / s, where P₀ is the region's own
+// color in P, but on its edge (as removeOverlays leaves it). The plane and the isolated rings stay as found: the
+// plane is fitted on every saturated flat pixel, the band's among them, and with the band divided out first
+// pathogen's fills found no plane (434 found for 493, against 468). Null without such a layer.
+function ringsUnderLayers(image, B, found) {
+    const { width, height } = image;
+    const n = width * height;
+    const radius = found.ring.radius;
+    const layers = backgroundRegions(image, B, [], flatMask(image), radius, { page: true, tol: RING_LAYER_TOL });
+    if (!layers.regions.length)
+        return null;
+    const P = planeValue(image, B, found.plane.n);
+    const reference = median(ringCores(P, width, height, inBoxes(found.isolated, width)));
+    const label = layers.label;
+    const edge = p => {
+        const x = p % width;
+        return (x > 0 && label[p - 1] !== label[p]) || (x < width - 1 && label[p + 1] !== label[p])
+            || (p >= width && label[p - width] !== label[p]) || (p + width < n && label[p + width] !== label[p]);
+    };
+    const over = [];
+    layers.regions.forEach((r, i) => {
+        const cores = ringCores(P, width, height, p => label[p] === i + 1 && !edge(p));
+        if (cores.length < RING_LAYER_MIN_CORES)
+            return;
+        const s = median(cores) / reference;
+        if (s >= RING_LAYER_MIN_S && s <= RING_LAYER_MAX_S)
+            over.push({ k: i + 1, color: r.color, s, P0: planeValue({ width: 1, height: 1, data: [...r.color, 255] }, B, found.plane.n)[0] });
+    });
+    if (!over.length)
+        return null;
+    for (let p = 0; p < n; p++) {
+        const r = over.find(o => o.k === label[p]);
+        if (r && !edge(p))
+            P[p] = r.P0 + (P[p] - r.P0) / r.s;
+    }
+    const again = outlinesInP(P, width, height, null, { blackRings: !found.plane.oneColor });
+    if (!again)
+        return null;
+    const rgb = c => c.map(Math.round).join(', ');
+    return {
+        found: { plane: found.plane, ...again },
+        notes: over.map(r => `A translucent layer of color ${rgb(r.color)} covers part of the plot, letting about ${Math.round(100 * r.s)}% of what's under it through (from how dark the rings under it are); the rings were read through it.`),
+    };
+}
+
+// a test of whether a pixel lies in one of the boxes of the given circles (x, y, r px)
+function inBoxes(circles, width) {
+    return p => {
+        const x = p % width;
+        const y = Math.floor(p / width);
+        return circles.some(c => Math.abs(x + 0.5 - c.x) <= c.r && Math.abs(y + 0.5 - c.y) <= c.r);
+    };
+}
+
+// The P of rings' cores among the pixels `select` passes: a pixel between CORE_MIN_P and CORE_MAX_P at least as dark
+// as both its neighbors across x or across y, and darker than the lighter of them by CORE_RISE. O(pixels).
+function ringCores(P, width, height, select) {
+    const out = [];
+    for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+            const p = y * width + x;
+            const q = P[p];
+            if (q < CORE_MIN_P || q >= CORE_MAX_P || !select(p))
+                continue;
+            const across = (a, b) => q >= a && q >= b && q > Math.min(a, b) + CORE_RISE;
+            if (across(P[p - 1], P[p + 1]) || across(P[p - width], P[p + width]))
+                out.push(q);
+        }
+    }
+    return out;
 }
 
 // Outlined dots of a few fill colors that share no plane (outline.js findPaletteOutlines), or null: the fills that

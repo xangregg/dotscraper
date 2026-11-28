@@ -95,9 +95,10 @@ function offLine(e, u) {
  * @param {Uint8Array} flat  style.flatMask
  * @param {number} radius  px, the dots' radius
  * @param {boolean} [page]  B is the page's color: a color off the regions found isn't their dots (DOT_ON_REACH)
+ * @param {number} [tol]  0–255 units: a pixel this close to a region's color is that color, for its area
  * @returns {number[][]}
  */
-export function regionColors(image, B, families, flat, radius, page = false) {
+export function regionColors(image, B, families, flat, radius, page = false, tol = REGION_COLOR_TOL) {
     const counts = new Map();
     const { width, height, data } = image;
     for (let p = 0; p < flat.length; p++) {
@@ -149,7 +150,7 @@ export function regionColors(image, B, families, flat, radius, page = false) {
         const c = [key >> 16, (key >> 8) & 255, key & 255];
         if (colorDistance(c, B) <= REGION_COLOR_TOL || isFamily(c) || out.some(o => colorDistance(c, o) <= REGION_COLOR_TOL))
             continue;
-        const mask = colorMask(image, c, REGION_COLOR_TOL);
+        const mask = colorMask(image, c, tol);
         if (out.some(o => isDotOn(c, o) && (!page || beside(mask, o))))
             continue;
         const wide = opening(mask, width, height, REGION_OPEN_RADII * radius);
@@ -170,7 +171,8 @@ export function regionColors(image, B, families, flat, radius, page = false) {
  * @param {{color: number[], alpha: number}[]} families
  * @param {Uint8Array} flat
  * @param {number} radius  px, the dots' radius
- * @param {{page?: boolean}} [opts]  page: B is the page's color (DOT_ON_REACH, OPAQUE_UNDER_SHARE)
+ * @param {{page?: boolean, tol?: number}} [opts]  page: B is the page's color (DOT_ON_REACH, OPAQUE_UNDER_SHARE); tol:
+ *   regionColors' tolerance
  * @returns {{regions: {color: number[], mode: 'over'|'under'|'unknown', s: number|null, pixels: number,
  *            base?: number[], stack?: number[], stackedOver?: number, box?: boolean}[], label: Uint8Array,
  *            sure: Uint8Array}}  label: 0 the main
@@ -181,7 +183,7 @@ export function regionColors(image, B, families, flat, radius, page = false) {
 export function backgroundRegions(image, B, families, flat, radius, opts = {}) {
     const { width, height, data } = image;
     const n = width * height;
-    const colors = regionColors(image, B, families, flat, radius, !!opts.page);
+    const colors = regionColors(image, B, families, flat, radius, !!opts.page, opts.tol);
     const label = new Uint8Array(n);
     const sure = new Uint8Array(n);
     if (!colors.length)
