@@ -105,6 +105,39 @@ test('jpegNoise: the bench renders have none and their JPEGs have it', { skip: !
     }
 });
 
+const FIBERS = new URL('../bench-local/fibers-distance.png', import.meta.url).pathname;
+const FIBERS_TRUTH = new URL('../bench-local/truth/fibers-distance.json', import.meta.url).pathname;
+
+test('regression: fibers-distance, a PNG with JPEG noise read as translucent when that shows its level 2, as many families either way', { skip: !(existsSync(FIBERS) && existsSync(FIBERS_TRUTH)) && 'bench-local fibers-distance absent' }, () => {
+    // before: one family either way, so exact colors won: opaque (no flat pixels at either level), the coincident
+    // pairs counted once and the dots on the line in their full color masked; 38 for 44, R 0.795. Noisy: α 0.50,
+    // level 2 at 6 flat pixels. (fanc2, opaque.test.js, is the other side: level 2 inferred, kept opaque.)
+    const image = readImage(FIBERS);
+    const scan = scanFamilies(image, { tryNoisy: true });
+    assert.equal(scan.switched, true);
+    assert.equal(scan.exact, scan.found);
+    const results = extractAll(image);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].est.familyMeasure.kind, 'translucent');
+    assert.ok(Math.abs(results[0].est.style.alpha - 0.5) <= 0.03, `α ${results[0].est.style.alpha}`);
+    // measured: 46 for 44, every dot found
+    const r = groupRow('fibers-distance', readTruthJson(FIBERS_TRUTH).dots, results, 0);
+    assert.ok(r.recall >= 0.97 && r.precision >= 0.93, `precision ${r.precision}, recall ${r.recall}, found ${r.found}`);
+});
+
+test('regression: PNGs with JPEG noise whose noisy reading makes an opaque family a nearly opaque translucent one keep exact colors', () => {
+    // the tie-break above, without its α cap, switched them: crimson's black text read as levels 34 and 27 at α 0.97
+    // (524 dots for 180), tsne's gray at α 0.81 (278 for 257, 24 more extras)
+    for (const name of ['crimson-10.1371-journal.pone.0361655', 'tsne-10.1371-journal.pone.0362839']) {
+        const path = new URL(`../bench-plos/${name}.png`, import.meta.url).pathname;
+        if (!existsSync(path))
+            continue;
+        const image = readImage(path);
+        assert.ok(jpegNoise(image).likely, `${name}: no JPEG noise, so not a test of the choice`);
+        assert.equal(scanFamilies(image, { tryNoisy: true }).switched, false, name);
+    }
+});
+
 const PLOS = new URL('../bench-plos/', import.meta.url).pathname;
 const STEP1 = 'step1-10.1371-journal.pone.0360641';
 

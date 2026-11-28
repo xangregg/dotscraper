@@ -79,7 +79,8 @@ const state = {
     image: null, // RgbaImage
     jpeg: false, // JPEG-compressed: noise-tolerant style thresholds (from the file type or JPEG noise, or set by the user)
     noise: null, // jpegNoise of the image
-    jpegAuto: false, // JPEG mode was turned on because no family showed with exact colors and the image has JPEG noise
+    jpegAuto: false, // JPEG mode was turned on by the scan, for an image with JPEG noise (jpegWhy says why)
+    jpegWhy: null, // why: 'none' (no family with exact colors), 'more' (more families), 'layered' (as many, more overlaps shown)
     jpegFile: false, // the file is a JPEG
     restored: false, // state.work is the image's chroma restored (src/core/jpeg.js)
     work: null, // the image the analysis sees: for a JPEG, its chroma restored (src/core/jpeg.js); else the image
@@ -621,19 +622,23 @@ async function analyze({ auto = false } = {}) {
     state.scanning = true;
     selectFamily(0);
     // An image with JPEG noise that isn't a JPEG file is also scanned with noisy color matching, and analyzed as a
-    // JPEG when that finds more families (extract.js scanFamilies says why). Only on loading: the box is the user's
-    // after.
+    // JPEG when that finds more families, or as many with more of their overlaps showing (extract.js scanFamilies says
+    // why). Only on loading: the box is the user's after.
     const tryNoisy = auto && !state.jpeg && state.noise.likely;
     const scan = await runScan('scan', { image: state.image, jpeg: state.jpeg, tryNoisy, bounds: plotBounds(state.axes) }, `Scanning ${state.name} for dot colors and sizes…`);
     if (!scan)
         return false;
     const { prepared } = scan;
+    state.jpegWhy = !scan.switched ? null : !scan.exact ? 'none' : scan.found > scan.exact ? 'more' : 'layered';
     if (scan.switched) {
         setJpeg(true, true, scan.restored);
         const pct = v => `${Math.round(100 * v)}%`;
-        const note = (scan.exact
-            ? `Noisy color matching found more dot families than exact colors (${scan.found} against ${scan.exact}), and the image has JPEG-like noise (${noiseText()}), so it was turned on.`
-            : `No dot family with a radius showed with exact colors, and the image has JPEG-like noise (${noiseText()}), so noisy color matching was turned on.`)
+        const families = n => `${n} dot ${n === 1 ? 'family' : 'families'}`;
+        const note = {
+            none: `No dot family with a radius showed with exact colors, and the image has JPEG-like noise (${noiseText()}), so noisy color matching was turned on.`,
+            more: `Noisy color matching found more dot families than exact colors (${scan.found} against ${scan.exact}), and the image has JPEG-like noise (${noiseText()}), so it was turned on.`,
+            layered: `Noisy color matching found as many dot families as exact colors (${families(scan.found)}), with more of them translucent and their overlaps showing as a deeper level, and the image has JPEG-like noise (${noiseText()}), so it was turned on.`,
+        }[state.jpegWhy]
             + (scan.restored ? '' : ` Its colors were left as decoded, not restored along edges as for a JPEG: so the dots hold more of the ink (${pct(scan.explained[1])} against ${pct(scan.explained[0])}).`);
         for (const e of prepared.estimates)
             e.notes = [note, ...e.notes];
@@ -646,7 +651,7 @@ async function analyze({ auto = false } = {}) {
     state.dilate = null;
     selectFamily(0);
     $('analysis-time').textContent = `families ${Math.round(t1 - t0)} ms`;
-    setStatus(auto && state.jpegAuto ? 'No dot family with a radius from exact colors: noisy color matching turned on (JPEG-like noise).' : '');
+    setStatus(auto && state.jpegAuto ? 'Noisy color matching turned on (JPEG-like noise); the family notes say why.' : '');
     // what Find dots needs, if anything, outranks the note (the family notes keep it)
     renderFitControls();
     return true;
@@ -1678,7 +1683,7 @@ function setJpeg(jpeg, auto = false, restored = jpeg) {
     // why the box is set as it is, beside it, where it can be changed
     const hint = $('noise-hint');
     hint.textContent = !state.image ? ''
-        : state.jpegAuto ? `On by itself: it finds more dot families than exact colors do, and the image has JPEG-like noise (${noiseText()}).${state.restored ? '' : ' Its colors are left as decoded: the dots hold more of the ink so.'}`
+        : state.jpegAuto ? `On by itself: ${state.jpegWhy === 'layered' ? 'it reads more dot families as translucent, their overlaps showing,' : 'it finds more dot families'} than exact colors do, and the image has JPEG-like noise (${noiseText()}).${state.restored ? '' : ' Its colors are left as decoded: the dots hold more of the ink so.'}`
         : jpeg && state.jpegFile ? 'On: the file is a JPEG.'
         : !jpeg && state.noise?.likely ? `The image has JPEG-like noise (${noiseText()}): try this if dots are missed.`
         : '';

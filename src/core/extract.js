@@ -30,10 +30,25 @@ const PLOT_MIN_INK = 0.01; // share of the family's ink that lies within the plo
 const INK_MIN_COUNT = 0.5;
 const INK_MIN_DISTANCE = 30; // 0–255 units (RGB distance) from the page: ink, for inkExplained
 const EXPLAINED_MARGIN = 0.02; // of the ink: how much more the image as decoded must explain to be kept unrestored
+// α at most this for level 2 to show the overlaps (layered): a step of 1 − α of level 1's offset from the page past it
+const LAYERED_MAX_ALPHA = 0.7; // (fibers-distance 0.50; read from noise and shading, 0.81–0.97)
 
 // families with a radius: what can be fitted
 function fittable(prepared) {
     return prepared.estimates.filter(e => e.style?.radius).length;
+}
+
+// Families read as translucent with their level 2 seen (flat pixels at it, not inferred) a clear step past level 1:
+// overlaps that show as one more dot. Of two scans with as many fittable families, the one with more of them reads
+// the overlaps that the other can't (fibers-distance: dots at α 0.5 with JPEG noise, no flat pixels at either level
+// with exact colors, so one opaque family; noisy, level 2 at 6 flat pixels, the coincident pairs counted). A level 2
+// inferred is no evidence: fanc2's opaque dots draw every overlap one flat black, which the noisy scan reads as level
+// 3 of a family at α 0.72 with no pixel at level 2 (58 dots for 52, against 50 as opaque). Nor is a small step: the
+// noisy scan read opaque families at α 0.81–0.97 from shading and noise (crimson's black text, 34 and 27, 524 dots
+// for 180; tsne's gray, cattle's, reading's two fills), where level 2 lies within 0.2 of level 1's offset of it.
+function layered(prepared) {
+    return prepared.estimates.filter(e => e.style?.radius && e.familyMeasure?.kind === 'translucent' && e.style.alpha <= LAYERED_MAX_ALPHA
+        && e.familyMeasure.levels.length >= 2 && !e.familyMeasure.levels[1].inferred).length;
 }
 
 // The share of the image's ink (pixels farther than INK_MIN_DISTANCE from the page) that the fittable families' dots
@@ -87,7 +102,7 @@ function insidePlot(prepared, bounds) {
  * A PNG made from a JPEG (a screenshot of a web figure) fails the exact-color tests. With `tryNoisy`, which the
  * caller sets for an image that has JPEG noise (jpeg.js jpegNoise) and isn't a JPEG file, the image is scanned again
  * with noisy color matching, and that scan wins when it finds more families with a radius (all of them, when none
- * shows with exact colors). Not whenever the noise shows: restoring chroma cost pathogen precision (0.972 → 0.637),
+ * shows with exact colors), or as many with more of them translucent with their level 2 seen (layered). Not whenever the noise shows: restoring chroma cost pathogen precision (0.972 → 0.637),
  * which worked as it was. A family counts once it has a radius: without one it can't be fitted (step1: the blue dots,
  * radius unknown with exact colors, 5.4 px with noisy matching).
  *
@@ -137,7 +152,7 @@ export function scanFamilies(source, opts = {}) {
     const restored = restoreChroma(source);
     const noisy = pass(restored, 1);
     const found = fittable(noisy);
-    if (found <= exact) {
+    if (found < exact || (found === exact && layered(noisy) <= layered(prepared))) {
         report('Trying noisy color matching: done', 1);
         return { work, prepared, switched: false, restored: false };
     }

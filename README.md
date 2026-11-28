@@ -49,7 +49,8 @@ the axes turn positions into data values. Everything runs in the browser, with t
 
    *Noisy color matching*, for JPEGs and screenshots, widens the tolerances and first restores the colors along
    edges: a JPEG stores color at half resolution, so it bleeds across them, and the sharper brightness guides it
-   back. The app also tries it by itself when an image shows JPEG noise, and keeps it if it finds more families.
+   back. The app also tries it by itself when an image shows JPEG noise, and keeps it if it finds more families,
+   or as many with more of them translucent and their overlaps showing as a level deeper.
    For such an image it also reads the colors as decoded, unrestored, and keeps them if the same families then
    hold noticeably more of the ink: the restoration can misplace colors where three meet.
 3. **Each family's style.** The radius is the median of the whole dots standing alone, or else comes from the
@@ -64,7 +65,8 @@ the axes turn positions into data values. Everything runs in the browser, with t
    - other colors;
    - lines of text and legend markers;
    - the axes;
-   - lines, curves and dashes drawn in the dots' own color, which are narrower than a dot;
+   - lines, curves and dashes drawn in the dots' own color, which are narrower than a dot, carried on across the
+     translucent dots they cross;
    - a stroke in the page's color drawn around opaque dots.
 5. **The fit.** The model draws each dot as a disc of the family's radius and blur and compares the drawing with
    the image, pixel by pixel. The score is a robust sum of the pixels' differences plus a price for each dot, what

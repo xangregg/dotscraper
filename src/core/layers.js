@@ -82,6 +82,9 @@ const THROUGH_MIN_DOT = 0.5; // overlap count: the strip runs through dots, wher
 const THROUGH_TOL = 0.5; // overlap count: a strip pixel's excess is its mark's count within this
 const THROUGH_RIM_HOPS = 2; // px of a dot's rim the strip crosses where the opening misses the dot
 const THROUGH_RIM_MIN = 0.25; // overlap count: the part of a dot over the line there, at least
+// A mark deeper than the measured levels is a line drawn over the dots in their full color (or near it), which hides
+// what is under it: where it crosses a dot it reads as deep as beside it, deeper than the dot by this much at least
+const THROUGH_DEEP_EXCESS = 1; // overlap count
 const MASK_DILATE_BASE = 1; // px
 const OVER_INK_TOL = 15; // 0–255 units (RGB distance): an edge ink this close to a family drawn over this one is its
 const MASK_DILATE_BLURS = 2; // px per px of edge blur
@@ -376,6 +379,12 @@ export function squareFilter(v, width, height, k, max) {
  * found as D's excess over its opening by a square narrower than a dot (the dot's own count, the strip removed),
  * grown from the thin marks into pixels whose excess is the count of the nearest stretch of mark clear of the dots.
  * The marks need no direction and the dots no number: the strip is followed through as many as lie on it.
+ *
+ * A mark deeper than the measured levels is drawn over the dots in their full color, or near it: it hides the dots
+ * where it crosses them, so its strip is what is deeper than the levels and than the dot under it by
+ * THROUGH_DEEP_EXCESS (fibers-distance: the regression line over dots at α 0.5, its JPEG noise up to 21 units short
+ * of the full color, read 4 to 9 dots deep over a dot of 1, and the dot widened it past the thin marks' opening; 3
+ * dots were stacked to explain it). Within a stack the count is its own opening's, so the stack isn't taken.
  * O(pixels · r) for the opening.
  *
  * @param {Uint8Array} thin  1 where masked as a thin mark, width × height
@@ -383,8 +392,9 @@ export function squareFilter(v, width, height, k, max) {
  * @param {number} width
  * @param {number} height
  * @param {number} radius  px, the family's dot radius
- * @param {number} measured  the family's measured levels: deeper marks' counts are extrapolated (landing1: the
- *   boxes' black edges read 5.7, and strips from them took in the dots beside them)
+ * @param {number} measured  the family's measured levels: deeper marks' counts are extrapolated, and they are read
+ *   as hiding the dots, not adding to them (landing1: the boxes' black edges read 5.7, and strips from them by
+ *   their count took in the dots beside them)
  * @returns {number}  pixels added to thin
  */
 function linesThroughDots(thin, D, width, height, radius, measured) {
@@ -398,7 +408,7 @@ function linesThroughDots(thin, D, width, height, radius, measured) {
     const seeds = new Uint8Array(D.length);
     let any = false;
     for (let p = 0; p < D.length; p++) {
-        if (thin[p] && !nearDot[p] && D[p] >= THROUGH_MIN_COUNT && D[p] <= measured + THROUGH_TOL) {
+        if (thin[p] && !nearDot[p] && D[p] >= THROUGH_MIN_COUNT) {
             seeds[p] = 1;
             any = true;
         }
@@ -432,7 +442,12 @@ function linesThroughDots(thin, D, width, height, radius, measured) {
                 continue;
             }
             const over = D[q] - D[nearest[q]];
-            if (base[q] >= THROUGH_MIN_DOT && Math.abs(over - base[q]) <= THROUGH_TOL)
+            if (D[nearest[q]] > measured + THROUGH_TOL) {
+                if (!(D[q] > measured + THROUGH_TOL && D[q] - base[q] >= THROUGH_DEEP_EXCESS))
+                    continue;
+                hops[q] = 0;
+            }
+            else if (base[q] >= THROUGH_MIN_DOT && Math.abs(over - base[q]) <= THROUGH_TOL)
                 hops[q] = 0;
             // at a dot's rim the opening reads less than the dot it is in: there the strip is the line under part
             // of a dot, crossed for a few pixels only, so it can't run around the rim

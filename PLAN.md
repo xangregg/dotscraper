@@ -5612,3 +5612,48 @@ shades, no shared thin marks, votes against the page only, no ceded mask (the sy
 (bread1 only), no lines through dots (the line test). 411 tests pass. In the app: bread1 scans as two translucent
 families (α 0.60, r 13.5 and 13.4), each note in Details, and Find dots gives 28; no console errors (but a 404 from
 an `#image=` URL tried by mistake).
+
+#### fibers-distance: the noisy reading when it shows the overlaps, and a line over the dots masked across them (2026-11-28)
+
+fibers-distance (38 found for 44, R 0.795) is a PNG with JPEG noise of small dots (r 3.9) at α 0.5 and a regression
+line drawn over them in their full color. With exact colors no level has flat pixels, so it is one opaque family:
+coincident pairs count once and the dots under the line are masked. Noisy matching reads it translucent at α 0.50
+(level 2 at 6 flat pixels), but both scans find one family, so exact colors won (`scanFamilies` switched only for more
+families). Measured again now, the noisy reading finds all 44 with 5 extras: 3 stacked where the line crosses a dot,
+one more in a column the truth has as 3 dots, one hidden under the line.
+
+1. **As many families, more of them layered** (`extract.js layered`): a family with a radius read translucent with
+   its level 2 seen (flat pixels, not inferred) at α ≤ `LAYERED_MAX_ALPHA` (0.7). When the noisy scan finds as many
+   fittable families as exact colors and more of them layered, it wins. Without the α cap the full bench flipped four
+   more images, all worse: crimson 180 → 524 found for 180 (its black text read translucent at α 0.97, levels 34 and
+   27), tsne 255 → 278 (a gray at 0.81), cattle 7 missed for 1 (0.84), reading 2 missed for 0 (0.90 and 0.91): at
+   high α level 2 is within 0.2 of level 1's offset, and noise and shading make it. fanc2 (opaque, every overlap one
+   flat black) stays opaque by the inferred level 2: its noisy reading has level 2 with no pixel and the black as
+   level 3, at α 0.72 (58 dots for 52 against 50). inkExplained doesn't tell them apart (fanc2's noisy reading holds
+   0.899 of the ink against 0.519).
+2. **A deep line carried through the dots** (`layers.js linesThroughDots`). A thin mark deeper than the measured
+   levels is drawn over the dots in their full color, or near it, and hides them: its strip now grows into pixels
+   deeper than the levels and than their own opening (the dot under them) by `THROUGH_DEEP_EXCESS` (1). The line over
+   a fibers dot read 4 to 9 (JPEG noise up to 21 units short of the full color, so not deep enough for the saturation
+   test) and widened by the dot past the thin marks' opening; now masked across. Inside a stack the count is its own
+   opening's, so stacks aren't taken. Before, deep marks seeded no strip (landing1's black box edges, extrapolated
+   5.7, by the additive rule took dots in); by this rule they take only what is deeper than the levels.
+
+fibers-distance: 38 → 46 found for 44, P 0.921 → 0.957, R 0.795 → 1.000. The 2 extras: a weak dot (margin 2.3)
+2.3 px from the dot under the line, and a 4th dot in a column that reads 2 deep from end to end where the truth has 3.
+
+Full benchmark: 4 rows changed; misses 1164 → 1159, extras 473 → 471. The tie-break alone moves only fibers. The line
+change is about even elsewhere: gg-loess-groups one extra fewer; base-lm one dot of a cluster of five under the
+fitted line 2.6 px off (missed and extra; the line masked across the cluster took the pixels that placed it); bread2
+82 found for 96 against 86 (misses 22 → 25, extras 12 → 11), all in the pile under the purple line whose truth is
+uncertain. Time +2.5% summed.
+
+A synthetic line over translucent dots short of their full color (r 4.5–6, uniform or with its darkness varying pixel
+to pixel) was masked across the dots before the change too, and at r 4 the dots read opaque, so the regression test
+is fibers-distance itself (bench-local, skipped when absent): noisy chosen with as many families, translucent at
+α 0.50 ± 0.03, R ≥ 0.97 and P ≥ 0.93; without the tie-break or the deep strips it fails. crimson and tsne
+(bench-plos) keep exact colors: fails without the α cap. fanc2's test (48–54 dots) fails without both the cap and
+the inferred-level condition; either alone excludes it (α 0.72 is just past the cap), so the inferred condition has
+no test of its own. 413 tests pass. The app: the note, the box's hint and the status say why noisy matching was turned
+on (no family, more families, or as many with more overlaps shown; the status said "no dot family" for all three);
+fibers finds 46, no console errors.
