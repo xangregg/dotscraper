@@ -18,11 +18,74 @@ weakly supported).
 
 ## How it works
 
-Analysis by synthesis. Dot Scraper measures the dots' style (color, size, transparency, edge blur, outline), sets aside
-what isn't dots (text, lines, axes, shaded bands), and then searches for the set of dot positions whose rendering
-reproduces the image. A dot hidden in a stack of translucent dots shows up as a darker level, not as an edge, so
-stacks can be counted. Each dot gets a position, a standard error and flags for anything doubtful; ticks on the axes
-turn positions into data values.
+Analysis by synthesis: rather than look for dots one at a time, Dot Scraper draws candidate dots and adjusts them
+until the drawing matches the image. It measures the dots' style (color, size, transparency, edge blur, outline),
+sets aside what isn't dots (text, lines, axes, shaded bands), and then searches for the set of dot positions whose
+rendering reproduces the image. A dot hidden in a stack of translucent dots shows up as a darker level, not as an
+edge, so stacks can be counted. Each dot gets a position, a standard error and flags for anything doubtful; ticks on
+the axes turn positions into data values. Everything runs in the browser, with the long steps in background workers.
+
+### The steps
+
+1. **Axes and tick values.** The axes are long straight lines, a filled panel's edges, or gridlines, with tick
+   marks along them and label boxes beside the ticks. The labels are read as numbers by matching their glyphs
+   against the shapes of digits and signs in common fonts, including exponents and scientific notation ("1e+05",
+   "2 × 10³"). Values are offered only when the labels agree on one linear or log scale; otherwise you type them.
+   The plot's bounds also tell the next step where to look.
+2. **Dot families.** One family per dot color. The page is the most common color; the image's other colors are
+   clustered and each cluster is tested as dots:
+   - A **translucent** family's pixels lie on the line from the page's color toward the dots' color, at a few
+     plateaus, one more dot deep each.
+   - An **opaque** family's pixels form round shapes of one size: whole dots standing alone, or circles that
+     edges vote for.
+   - A color with no whole dot of its own, its dots all touching or under others, is measured at the radius of
+     the families already found, since a figure draws its groups with one marker size.
+   - Dots in an outline, dots in rings with no fill, and dots colored along a continuous color scale each have
+     their own reading.
+
+   *Noisy color matching*, for JPEGs and screenshots, widens the tolerances and first restores the colors along
+   edges: a JPEG stores color at half resolution, so it bleeds across them, and the sharper brightness guides it
+   back. The app also tries it by itself when an image shows JPEG noise, and keeps it if it finds more families.
+3. **Each family's style.** The radius is the median of the whole dots standing alone, or else comes from the
+   shapes. The edge blur is fitted to the profile across those dots' edges. For translucent dots, the plateaus'
+   colors give the transparency α and the full color c: with n dots stacked, the color is c + (page − c)(1 − α)ⁿ,
+   in sRGB values as browsers and plotting programs composite them. The fit uses the plateaus' measured colors and
+   extrapolates beyond the deepest one.
+4. **What isn't dots.** A shaded band or box under the dots becomes their local background. A translucent layer
+   drawn over them, such as a confidence band, is divided out of the image. Overlapping families of translucent
+   dots are separated, pixel by pixel, into one image per family. The rest is masked, and the fit ignores masked
+   pixels:
+   - other colors;
+   - lines of text and legend markers;
+   - the axes;
+   - lines, curves and dashes drawn in the dots' own color, which are narrower than a dot;
+   - a stroke in the page's color drawn around opaque dots.
+5. **The fit.** The model draws each dot as a disc of the family's radius and blur and compares the drawing with
+   the image, pixel by pixel. The score is a robust sum of the pixels' differences plus a price for each dot, what
+   twenty pixels each 10 levels of 255 off would cost, so a dot stays only where it explains more than that. It
+   runs in rounds:
+   - **Start:** every visible stretch of dot edge votes for the point one radius inward (a Hough vote), so dots
+     inside clusters are found where blob detection fails.
+   - **Refine:** each center moves in shrinking steps, down to 1/16 px.
+   - **Add:** a dot goes where the residual shows a level missing, such as a dot stacked exactly on another.
+   - **Split, move, remove, merge:** an opaque dot standing for two is split, and one between two is moved. Dots
+     that don't pay for themselves are removed, and pairs that read better as one are merged.
+   - **Radius:** after the rounds, the radius is refitted, and two opaque dots nearly on top of each other in a
+     blurred or JPEG image are merged.
+
+   The moves resemble those of marked point process methods (birth, death, split, merge), which often explore them
+   by simulated annealing. This search is greedy instead: a move is kept only when it lowers the score, with no
+   random or uphill steps, so the same image always gives the same dots. It starts from the Hough vote's
+   candidates, already near the answer, rather than from a random arrangement, which is what a greedy search
+   needs. Every change redraws and rescores only the patch it touches, which keeps even the largest test images,
+   with up to two thousand dots, to about two minutes.
+6. **Doubts.** Each dot's standard error comes from how sharply the score rises as the dot moves, scaled by the
+   pixel noise. Its margin is what removing it would cost. A dot is flagged when its margin is small, when most of
+   its disc is masked, when it lies deeper in a stack than the levels measured, or when it lies close enough to
+   another to be the same dot found twice. A family whose dots come in a few fill colors is split by each dot's
+   color after the fit.
+7. **Data values.** Each axis's scale, linear or log, is fitted to its tick values. That turns each dot's position
+   and standard error into data units, and gives the axis's resolution in data units per pixel.
 
 ## Using it
 
