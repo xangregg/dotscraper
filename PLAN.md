@@ -5430,3 +5430,24 @@ pair that close can't be told from one dot with a wider edge. Tests: a JPEG of o
 doubled without the merge), the pass itself (a pair 0.4 r apart and a pinned pair stay), and real pairs 0.15 r apart
 in a sharp PNG kept (merged if the rise isn't compared); adults1's rmse bound 0.1 → 0.11 (0.0998 → 0.1000) and
 beeswarm-boxplot's red count bound 380 → 370 (378: the 5 that went were extras).
+
+#### A color with no dot of its own showing: dots under others count by the edge they show (2026-11-28)
+
+aerobic's red (28 dots, nearly every one under blue ones) was no family: a dot partly under other ink counted only
+with an arc of half its circle (`DOT_MIN_ARC`), and 6 had one, holding 0.26 of the red pixels where 0.35 is asked. Of
+its Hough centers at the found 8.62 px, 21 had the part of their middle not under other ink at least 0.85 red, every
+one a truth dot: their arcs were 0.22–0.63 with 0.32–0.75 of the circle under other ink, so nearly all of the edge left to
+see was there (arc over the unhidden share 0.60–1.01). Lowering the arc asked instead was fragile (0.45: 8 centers,
+0.340; 0.4: 10, 0.417).
+
+Now such a center's edge counts by `DOT_MIN_ARC` of the circle, or by `DOT_STRONG_ARC` (0.75) of the part of it other
+ink (D NaN) or the image's border doesn't hide within 1.5 px (`opaque.js hiddenShare`, 72 samples); the fill tests
+(`DOT_MIN_FILL` of the unhidden middle, `DOT_MIN_SEEN` of the whole) are unchanged. Centers under other ink count only
+for a color at a found family's radius, so nothing else moves. aerobic's red: 12 centers, all real, holding 0.49 of
+its pixels; a family at 8.6 px, 25 fitted, all real (17 flagged); the note says the radius is the other families'.
+
+Full benchmark: one row changed, aerobic 171 → 197 found for 222, P 0.977 → 0.980, R 0.752 → 0.869 (as when red was
+picked by hand); misses 897 → 871, extras 406 the same; time the same (2716 → 2710 s summed). In the app: seven
+families, each "opaque, r 8.6", 197 found, 31 flagged, no console errors. Tests: green dots each under two blue ones
+12 px away at 0° and 70° (arcs 0.44), with 4 blue dots alone: a family of 10 (none counted without the rule); the
+aerobic test now asks for seven families, recall 0.85 and 22 red dots matched. 406 tests pass.

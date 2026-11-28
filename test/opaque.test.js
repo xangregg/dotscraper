@@ -1377,6 +1377,32 @@ test('a color whose shapes give another radius is measured at the found families
     assert.equal(foundOf(results, dots, BLUE).matched, 14);
 });
 
+test('regression: dots more than half under other dots count by the edge that is seen (aerobic\'s red)', () => {
+    // 10 green dots, each under two blue ones 12 px away at 0° and 70°, and 4 blue dots alone. About half of each
+    // green edge is hidden, so no arc reaches DOT_MIN_ARC (0.44), but nearly all of the edge left to see is there.
+    // before: no green center counted, and the green was no family
+    const dots = [];
+    for (let i = 0; i < 10; i++) {
+        const x = 60 + 160 * (i % 5);
+        const y = 60 + 160 * Math.floor(i / 5);
+        dots.push({ x, y, color: GREEN });
+        for (const a of [0, 70])
+            dots.push({ x: x + 12 * Math.cos(a * Math.PI / 180), y: y + 12 * Math.sin(a * Math.PI / 180), color: BLUE });
+    }
+    for (let i = 0; i < 4; i++)
+        dots.push({ x: 100 + 160 * i, y: 360, color: BLUE });
+    const image = drawnInOrder(820, 400, dots);
+    const at = measureOpaque(scanOf(image), GREEN, [], null, { radius: 10 });
+    assert.equal(at.dotsUnder, 10);
+    const results = extractAll(image);
+    const green = foundOf(results, dots, GREEN);
+    assert.ok(green.r, 'the green is a family');
+    near(green.r.est.style.radius, 10, 0.1, 'radius');
+    assert.equal(green.matched, 10);
+    assert.equal(green.r.fit.dots.length, 10);
+    assert.equal(foundOf(results, dots, BLUE).matched, 24);
+});
+
 test('dots in the color of the figure\'s text, at a found family\'s radius with whole dots of their own, are a family (after reward)', () => {
     // 12 dark dots, each a third under a teal one, 2 alone, 16 teal dots, and 12 strokes 4 px thick in the dark color:
     // a tenth of the dark pixels is in the dots
@@ -1458,14 +1484,19 @@ test('regression: aerobic, seven colors of dots and a legend of squares in them'
     // before: 95 found for 222 in 3 families. The legend's 23 px squares passed as whole dots, the only ones of blue,
     // yellow, green and red, whose radius they set to 13.8 px for 8.6; at that no dot showed
     const results = extractAll(readImage(PMC + AEROBIC));
-    // (red, nearly every dot under a blue one, shows no three: it is left to be picked by hand)
-    assert.equal(results.length, 6);
+    // red, nearly every dot under a blue one, showed no three dots by arcs of half a circle, and was left to be picked
+    // by hand (171 found, recall 0.752); by the edge each shows, 12 count, holding 0.49 of its pixels
+    assert.equal(results.length, 7);
     for (const r of results)
         near(r.fit.radius, 8.61, 0.1, `radius of ${r.est.style.color.map(Math.round)}`);
     const truth = readTruthJson(PMC + 'truth/' + AEROBIC.replace('.png', '.json')).dots;
     const found = results.flatMap(r => r.fit.dots);
     const m = matchDots(truth, found, 0.5 * 8.61);
-    assert.ok(found.length >= 170 && m.precision >= 0.97, `${found.length} found, precision ${m.precision}`);
+    assert.ok(found.length >= 190 && m.precision >= 0.97 && m.recall >= 0.85, `${found.length} found, precision ${m.precision}, recall ${m.recall}`);
+    const red = results.find(r => r.est.style.color[0] > 200 && r.est.style.color[1] < 60);
+    assert.ok(red, 'a red family');
+    const redTruth = truth.filter(d => d.family === 3);
+    assert.ok(matchDots(redTruth, red.fit.dots, 0.5 * 8.61).pairs.length >= 22, 'red dots matched');
 });
 
 test('regression: reward, black dots at the teal dots\' radius beside large black text', { skip: !existsSync(PMC + REWARD) && 'bench-pmc reward absent' }, () => {

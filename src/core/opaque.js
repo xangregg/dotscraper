@@ -144,8 +144,13 @@ const DOT_FILL_RADII = 0.75; // × r: the disc that must be filled around a Houg
 const DOT_MIN_FILL = 0.85; // … to this fraction
 // A dot partly under other ink (another family's dot over it): the part of that disc the other ink doesn't hold is
 // filled to DOT_MIN_FILL, and DOT_MIN_SEEN of the whole disc is the family's fill. Such centers count only for a
-// color at a found family's radius (siblingFills).
+// color at a found family's radius (siblingFills). Its edge counts by DOT_MIN_ARC of the circle, or by DOT_STRONG_ARC
+// of the part of the circle other ink doesn't hide: a dot more than half under others has no half circle to show
+// (aerobic's red, nearly every dot under blue ones: 6 centers by half a circle, holding 0.26 of its pixels; 12 by the
+// edge they show, holding 0.49, every one a dot of the truth's; their arcs were 0.24–0.63 with 0.32–0.72 hidden).
 const DOT_MIN_SEEN = 0.5;
+const HIDDEN_EDGE_STEPS = 72; // samples around a circle
+const HIDDEN_EDGE_REACH = 1.5; // px either side of the circle where other ink hides its edge
 // distance-transform peaks underestimate the radius where dots touch or overlap; the upper quartile of the peaks,
 // plus the half pixel the transform loses between pixel centers, matched synthetic swarms within a few tenths
 const DT_RADIUS_QUANTILE = 0.75;
@@ -1434,7 +1439,26 @@ function dotCenters(scan, ground, cover, shape, fillRadius) {
         }
     }
     const all = last.r === radius ? last.all : houghAt(radius);
-    return { centers, radius, under: all.filter(c => c.arc >= DOT_MIN_ARC && partlyFilled(c, rfOf(radius))) };
+    const edgeSeen = c => c.arc >= DOT_MIN_ARC || c.arc >= DOT_STRONG_ARC * (1 - hiddenShare(D, c, radius, width, height));
+    return { centers, radius, under: all.filter(c => edgeSeen(c) && partlyFilled(c, rfOf(radius))) };
+}
+
+// The share of a circle's circumference with other ink (D NaN) or the image's border within HIDDEN_EDGE_REACH of it:
+// the part of a dot's edge that can't be seen there. O(HIDDEN_EDGE_STEPS · HIDDEN_EDGE_REACH).
+function hiddenShare(D, c, radius, width, height) {
+    let hidden = 0;
+    for (let k = 0; k < HIDDEN_EDGE_STEPS; k++) {
+        const a = 2 * Math.PI * k / HIDDEN_EDGE_STEPS;
+        for (let dr = -HIDDEN_EDGE_REACH; dr <= HIDDEN_EDGE_REACH; dr++) {
+            const x = Math.floor(c.x + (radius + dr) * Math.cos(a));
+            const y = Math.floor(c.y + (radius + dr) * Math.sin(a));
+            if (x < 0 || y < 0 || x >= width || y >= height || Number.isNaN(D[y * width + x])) {
+                hidden++;
+                break;
+            }
+        }
+    }
+    return hidden / HIDDEN_EDGE_STEPS;
 }
 
 // the share of a plane's pixels (> 0.5) that lie inside the discs of the given radius at the centers
