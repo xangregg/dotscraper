@@ -326,6 +326,38 @@ test('a bar in the dots\' color, cut into short pieces by the dots on it, is mas
     assert.equal(dots.length, loose.length + onBar.length, JSON.stringify(dots.map(d => [+d.x.toFixed(1), +d.y.toFixed(1)])));
 });
 
+test('a line under translucent dots, in a color on their line, is masked through the dots that cross it, at any angle', () => {
+    // before (bench-pmc bread1): a box's outline, 72, read as 2 grey15 dots and was masked as thin on the page, but
+    // where a dot crossed it the outline showed through as a strip one dot deeper than the line, and a second dot
+    // was fitted to explain it
+    const color = [40, 40, 40];
+    const R = 10;
+    const loose = [[40, 30], [100, 35], [170, 30], [220, 60], [40, 80]];
+    const onLines = [[70, 120], [120, 121], [175, 119], [80, 170], [180, 150]];
+    const outline = [72, 72, 72];
+    const spec = {
+        width: 260, height: 200, background: [229, 229, 229], blur: 0.3,
+        gridlines: [
+            { points: [[20, 120], [240, 120]], width: 4, color: outline },
+            { points: [[30, 180], [230, 140]], width: 3, color: outline },
+        ],
+        families: [{ color, alpha: 0.6, radius: R, points: [...loose, ...onLines].map(([x, y]) => ({ x, y })) }],
+    };
+    const { image } = synthGraph(spec);
+    const { width } = image;
+    const est = estimateStyle(image);
+    near(est.style.radius, R, 0.5, 'radius');
+    const layers = buildMask(image, est);
+    for (const [x, y] of [[70, 120], [120, 120], [175, 120], [80, 170], [180, 150]])
+        assert.ok(layers.mask[y * width + x], `the line under the dot at ${x}, ${y}`);
+    for (const [x, y] of [[70, 112], [120, 128], [80, 162]])
+        assert.ok(!layers.mask[y * width + x], `the dot beside the line at ${x}, ${y}`);
+    const { dots } = fitDots({ image, style: est.style, line: est.familyMeasure.line, mask: layers.mask, D: est.D, imgT: est.fitT });
+    for (const [x, y] of [...loose, ...onLines])
+        assert.ok(dots.some(d => Math.hypot(d.x - x, d.y - y) <= 1.5), `dot at ${x}, ${y}`);
+    assert.equal(dots.length, loose.length + onLines.length, JSON.stringify(dots.map(d => [+d.x.toFixed(1), +d.y.toFixed(1)])));
+});
+
 const LASER = new URL('../bench-local/Laser-Asyllable-Maturity.png', import.meta.url).pathname;
 const LASER_TRUTH = new URL('../bench-local/truth/Laser-Asyllable-Maturity.json', import.meta.url).pathname;
 

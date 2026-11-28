@@ -248,7 +248,9 @@ test('regression: bread1, grey15 dots on ggplot2\'s gray panel with black dots a
     // an opaque maroon family, 8 found for 24, and the blue box a layer over the dots
     const image = readImage(BREAD1);
     const { layers, estimates } = estimateFamilies(image);
-    assert.equal(estimates.length, 1);
+    // grey15, and its black dots as a second shade (shades.js)
+    assert.equal(estimates.length, 2);
+    estimates[1].style.color.forEach(v => assert.ok(v <= 4, `black ${estimates[1].style.color}`));
     const { style, familyMeasure } = estimates[0];
     assert.equal(familyMeasure.kind, 'translucent');
     assert.ok(Math.abs(style.alpha - 0.6) <= 0.02, `α ${style.alpha}`);
@@ -257,13 +259,12 @@ test('regression: bread1, grey15 dots on ggplot2\'s gray panel with black dots a
     // picked by hand, the same family (before: color 85 at α 0.79, and 509 dots along a box's outline)
     const picked = pickedEstimate(image, [92, 92, 92]);
     assert.ok(Math.abs(picked.style.alpha - 0.6) <= 0.02, `picked α ${picked.style.alpha}`);
-    // every dot found; the extras are doubles on the black dots, darker than the family's, and where a dot crosses
-    // a box's outline
+    // every dot found; before the black dots were a family of their own, 39 were found, doubles on them
     const truth = readTruthJson(BREAD1.replace('bench-pmc/', 'bench-pmc/truth/').replace('.png', '.json')).dots;
     const found = extractAll(image).flatMap(r => r.fit.dots);
     const m = matchDots(truth, found, 0.5 * style.radius);
     assert.equal(m.recall, 1);
-    assert.ok(found.length <= 40, `${found.length} dots`);
+    assert.ok(found.length <= 30, `${found.length} dots`);
 });
 
 const AEROBIC = new URL('../bench-pmc/aerobic-10.1371-journal.pcbi.1012736.png', import.meta.url).pathname;

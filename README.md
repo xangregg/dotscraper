@@ -40,6 +40,10 @@ the axes turn positions into data values. Everything runs in the browser, with t
      edges vote for.
    - A color with no whole dot of its own, its dots all touching or under others, is measured at the radius of
      the families already found, since a figure draws its groups with one marker size.
+   - Two shades of one color at one transparency, such as gray and black, lie on one color line: a dot of the
+     darker reads as more than one of the lighter. A flat color on a family's line that is none of its levels,
+     with a whole dot of the family's size, is a second family, and each patch of dot ink goes to the family
+     whose whole counts it shows.
    - Dots in an outline, dots in rings with no fill, and dots colored along a continuous color scale each have
      their own reading.
 

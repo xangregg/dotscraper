@@ -73,6 +73,15 @@ const DASH_STUB_RADII = 0.2;
 // and the fit put 15 dots on the tick labels and title.
 const SOLID_COUNT = 1.5; // overlap count
 const SOLID_OPEN_FRACTION = 0.9; // × dot radius: the disc that must fit
+// A thin mark carried through the dots over it (linesThroughDots): D's excess over its opening by a square of
+// half-side THROUGH_OPEN_RADII × r (wider than the lines masked so far, far narrower than a dot) is the strip.
+const THROUGH_OPEN_RADII = 0.4;
+const THROUGH_MIN_COUNT = 0.5; // overlap count: a mark at least this deep starts a strip (and no deeper than the
+                               // measured levels, where counts are extrapolated)
+const THROUGH_MIN_DOT = 0.5; // overlap count: the strip runs through dots, where the opening is at least this
+const THROUGH_TOL = 0.5; // overlap count: a strip pixel's excess is its mark's count within this
+const THROUGH_RIM_HOPS = 2; // px of a dot's rim the strip crosses where the opening misses the dot
+const THROUGH_RIM_MIN = 0.25; // overlap count: the part of a dot over the line there, at least
 const MASK_DILATE_BASE = 1; // px
 const OVER_INK_TOL = 15; // 0–255 units (RGB distance): an edge ink this close to a family drawn over this one is its
 const MASK_DILATE_BLURS = 2; // px per px of edge blur
@@ -317,6 +326,127 @@ export function blockOpening(mask, width, height) {
         }
     }
     return out;
+}
+
+/**
+ * The min (or max) of v over the square of half-side k around each pixel, by rows then columns. NaN counts as no
+ * value. O(pixels · k).
+ *
+ * @param {Float32Array} v
+ * @param {number} width
+ * @param {number} height
+ * @param {number} k  px
+ * @param {boolean} max  the max, else the min
+ * @returns {Float32Array}
+ */
+export function squareFilter(v, width, height, k, max) {
+    const pick = max ? Math.max : Math.min;
+    const none = max ? -Infinity : Infinity;
+    const rows = new Float32Array(v.length);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let m = none;
+            for (let i = Math.max(0, x - k); i <= Math.min(width - 1, x + k); i++) {
+                const a = v[y * width + i];
+                if (!Number.isNaN(a))
+                    m = pick(m, a);
+            }
+            rows[y * width + x] = m;
+        }
+    }
+    const out = new Float32Array(v.length);
+    for (let x = 0; x < width; x++) {
+        for (let y = 0; y < height; y++) {
+            let m = none;
+            for (let j = Math.max(0, y - k); j <= Math.min(height - 1, y + k); j++)
+                m = pick(m, rows[j * width + x]);
+            out[y * width + x] = m;
+        }
+    }
+    return out;
+}
+
+/**
+ * Thin marks in the family's color carried on through the translucent dots over (or under) them: in place.
+ *
+ * A line narrower than a dot is masked as thin where it lies on the page, but where a dot crosses it the line shows
+ * through, a strip as many dots deeper than the dot as the line itself is deep (bread1: a box's outline, 72, reads
+ * as 2 grey15 dots; one dot over it, 52, as 3, against the dot's 1 beside it), and the fit explained that strip by a
+ * second dot. Counts add for anything on the family's color line, drawn over or under the dots, so the strip is
+ * found as D's excess over its opening by a square narrower than a dot (the dot's own count, the strip removed),
+ * grown from the thin marks into pixels whose excess is the count of the nearest stretch of mark clear of the dots.
+ * The marks need no direction and the dots no number: the strip is followed through as many as lie on it.
+ * O(pixels · r) for the opening.
+ *
+ * @param {Uint8Array} thin  1 where masked as a thin mark, width × height
+ * @param {Float32Array} D  the family's overlap count (NaN for other ink)
+ * @param {number} width
+ * @param {number} height
+ * @param {number} radius  px, the family's dot radius
+ * @param {number} measured  the family's measured levels: deeper marks' counts are extrapolated (landing1: the
+ *   boxes' black edges read 5.7, and strips from them took in the dots beside them)
+ * @returns {number}  pixels added to thin
+ */
+function linesThroughDots(thin, D, width, height, radius, measured) {
+    const k = Math.max(1, Math.round(THROUGH_OPEN_RADII * radius));
+    const base = squareFilter(squareFilter(D, width, height, k, false), width, height, k, true);
+    // the marks' counts are read where no dot is near: at a dot's rim a thin pixel is the mark and part of the dot
+    const inDot = new Uint8Array(D.length);
+    for (let p = 0; p < D.length; p++)
+        inDot[p] = base[p] >= THROUGH_MIN_DOT ? 1 : 0;
+    const nearDot = dilate(inDot, width, height, THROUGH_RIM_HOPS + 1);
+    const seeds = new Uint8Array(D.length);
+    let any = false;
+    for (let p = 0; p < D.length; p++) {
+        if (thin[p] && !nearDot[p] && D[p] >= THROUGH_MIN_COUNT && D[p] <= measured + THROUGH_TOL) {
+            seeds[p] = 1;
+            any = true;
+        }
+    }
+    if (!any)
+        return 0;
+    const nearest = nearestTransform(seeds, width, height);
+    const hops = new Uint8Array(D.length); // rim pixels crossed since the last one inside a dot or on the mark
+    // strips start from the marks clear of the dots, and pass through other thin pixels on the way (the marks at
+    // the dots' rims); started from those too, they took the count of a mark far away into slivers between dots
+    // of two colors (bench-r2 gg-alpha-groups: rings of red masked around the green dots, 2 red dots lost)
+    const seen = seeds.slice();
+    const queue = [];
+    for (let p = 0; p < D.length; p++) {
+        if (seeds[p])
+            queue.push(p);
+    }
+    let added = 0;
+    for (let i = 0; i < queue.length; i++) {
+        const p = queue[i];
+        const x = p % width;
+        for (const q of [p - 1, p + 1, p - width, p + width]) {
+            if (q < 0 || q >= D.length || (q === p - 1 && x === 0) || (q === p + 1 && x === width - 1))
+                continue;
+            if (seen[q] || Number.isNaN(D[q]))
+                continue;
+            if (thin[q]) {
+                seen[q] = 1;
+                hops[q] = hops[p];
+                queue.push(q);
+                continue;
+            }
+            const over = D[q] - D[nearest[q]];
+            if (base[q] >= THROUGH_MIN_DOT && Math.abs(over - base[q]) <= THROUGH_TOL)
+                hops[q] = 0;
+            // at a dot's rim the opening reads less than the dot it is in: there the strip is the line under part
+            // of a dot, crossed for a few pixels only, so it can't run around the rim
+            else if (hops[p] < THROUGH_RIM_HOPS && over >= THROUGH_RIM_MIN && over <= 1 + THROUGH_TOL)
+                hops[q] = hops[p] + 1;
+            else
+                continue;
+            seen[q] = 1;
+            thin[q] = 1;
+            added++;
+            queue.push(q);
+        }
+    }
+    return added;
 }
 
 // Marks as thin the pixels of `mask` in a run along a row or a column at least `length` px long. O(pixels).
@@ -959,7 +1089,7 @@ function overInk(fm) {
  *
  * @param {import('./image.js').RgbaImage} image
  * @param {import('./style.js').Estimate} estimate  uses D, style and familyMeasure (and outlineMask, for a family
- *   fitted by its rings)
+ *   fitted by its rings; ceded and sharedThin, for two shades on one color line: shades.js withShades)
  * @param {object} [opts]
  * @param {number} [opts.dilate]  px, mask dilation (default MASK_DILATE_BASE + MASK_DILATE_BLURS × blur)
  * @param {{left: number|null, right: number|null, top: number|null, bottom: number|null}} [opts.bounds]  px, the
@@ -1075,11 +1205,16 @@ export function buildMask(image, estimate, opts = {}) {
             }
         }
         if (!opaque) {
+            // the lighter shade's thin marks, on its color line, are this shade's too (shades.js)
+            if (estimate.sharedThin) {
+                for (let p = 0; p < n; p++)
+                    thin[p] ||= estimate.sharedThin[p];
+            }
             // pixels masked anyway are unknown, not empty: the pale halos of dog-ages' curve and dashes broke the
             // dots beside them
             const hidden = new Uint8Array(n);
             for (let p = 0; p < n; p++)
-                hidden[p] = classes[p] === CLASS_OTHER || thin[p] ? 1 : 0;
+                hidden[p] = classes[p] === CLASS_OTHER || thin[p] || estimate.ceded?.[p] ? 1 : 0;
             const support = dilate(hidden, width, height, r);
             for (let p = 0; p < n; p++) {
                 if (D[p] >= 0.5)
@@ -1090,6 +1225,7 @@ export function buildMask(image, estimate, opts = {}) {
                 if (D[p] >= SOLID_COUNT && !body[p])
                     thin[p] = 1;
             }
+            linesThroughDots(thin, D, width, height, style.radius, style.measuredLevels);
         }
     }
     // Other ink next to the dots of a family drawn over this one may hide this one's dots: unknown, not background (a
@@ -1101,6 +1237,11 @@ export function buildMask(image, estimate, opts = {}) {
         seedMask[p] = classes[p] === CLASS_OTHER || thin[p] || (over && over[estimate.familyMeasure.edgeInk[p]]) ? 1 : 0;
     fillBoxes(seedMask, width, height, opts.exclude);
     const mask = dilate(seedMask, width, height, r);
+    // the other shade's dots, with no margin: their edges are the page's color going toward the dots, as this one's
+    if (estimate.ceded) {
+        for (let p = 0; p < n; p++)
+            mask[p] ||= estimate.ceded[p];
+    }
     // a stroke's pixels are the page's color where a dot may be: unknown, and only they (the ink on either side is
     // what shows of the dots)
     if (opts.strokes) {

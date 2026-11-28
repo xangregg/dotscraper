@@ -11,6 +11,7 @@ import { colorClusters, familyRings, siblingRadius, SIBLING_RADIUS_TOL, SPECK_RA
 import { estimateStyle, NO_ISOLATED_NOTE, opaqueFamilyEstimate } from './style.js';
 import { backgroundRegions, removeOverlays } from './background.js';
 import { unmixEstimates } from './unmix.js';
+import { withShades } from './shades.js';
 import { annotationBoxes } from './annotations.js';
 import { median } from './stats.js';
 import { findColormap, rayImage, opaqueImage, colormapCandidate } from './colormap.js';
@@ -488,7 +489,7 @@ export function estimateFamilies(image, opts = {}) {
         first = estimateStyle(work, { family: 0, candidates: merged, jpeg, scan: workScan });
     const separated = familyEstimates(work, workScan, first, layers, jpeg, each);
     const ring = stage('rings');
-    const ringed = withRingFits(work, workScan, withoutSpeckLevels(withSiblingRadii(work, separated)), ring);
+    const ringed = withRingFits(work, workScan, withShades(work, workScan, withoutSpeckLevels(withSiblingRadii(work, separated)), layers), ring);
     // hollow rings of a color no family found has (its fill, outline or stroke)
     const known = ringed.filter(e => e.style).flatMap(e => [e.style.color, e.familyMeasure?.outline, e.familyMeasure?.stroke].filter(Boolean));
     // … and thick-walled ones in a plain opaque family's own color (open circles beside filled ones)

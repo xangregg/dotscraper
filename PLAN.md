@@ -5545,3 +5545,70 @@ and 11 rings: 12 lie under the dark curves, a quarter to half of the disc dark i
 console errors. Tests: step1 kept as decoded (`restored` false, the image itself as `work`, ink held 0.03 or more
 above the restored reading, recall 0.85), and the progress of a clean image's scans; with the restoration always
 kept, the step1 test fails.
+
+#### bread1's doubles: lines through the dots, and black as a second shade (2026-11-28)
+
+bread1's 15 extras (16 before the outline change below), every one a double, had two causes, measured apart:
+- **Box outlines under the dots.** The outlines (72) read as 2 grey15 dots and were masked as thin on the page, but
+  where a dot crosses one the outline shows through as a strip one dot deeper (52 for a grey15 dot, 3 dots), and the
+  fit added a second dot for it: all 4 extras on grey15 dots and about 5 on black ones.
+- **Black dots read as grey15.** grey15 (40) and black (0) at α 0.6 lie on one gray line with the panel (229): a
+  black dot (92) is 1.52 grey15 dots and was fitted as two; over the blue box (28, 54, 69) it is 1.98. Unmixing
+  can't separate them pixel by pixel: their colors lie on one line.
+
+Oracles (match within 4 px, 24 truth dots): as it was, 40 found, 16 extras; outlines masked through the dots by hand,
+38 and 14; a black family set by hand alone, 42 and 18 (the outlines collected its dots); both, the dots split by hand,
+27 and 3 (P 0.889).
+
+1. **Lines carried through translucent dots** (`layers.js linesThroughDots`, in buildMask after the SOLID_COUNT
+   pass). Counts add along the color line, so where a line crosses a dot the line is D's excess over D opened by a
+   square of half-side 0.4 r (narrower than a dot, wider than the lines). Strips grow from the thin marks clear of
+   the dots (not within 3 px of an opening of 0.5 or more) whose count is at least 0.5 and within the measured
+   levels; inside a dot a pixel joins when its excess over its nearest seed's count matches the opening within 0.5,
+   and at a dot's rim, where the opening misses, a strip may cross 2 px. Seeds within the measured levels: landing1's
+   black box edges, at an extrapolated 5.7, lost 5 dots. Only from seeds: grown from any thin pixel, slivers between
+   gg-alpha-groups' green and red dots took 2 red dots. Alone: bread1 16 → 15 extras; economist one blue dot fewer
+   (232.6, 1048.3, not looked into).
+2. **A second shade on a family's line** (new `shades.js`, called by `families.js` after the sibling radii). A flat
+   peak on a translucent family's line that is none of its levels, L, is read as one dot of c₂ = B + (L − B)/α, at
+   the family's α, when c₂ lies in the cube (within FIT_C_TOL), the peak covers 1.5 dots' area, a whole dot of c₂
+   stands alone at the family's radius (±10%), and some peak shows the two overlapping (c₂ over a level of the
+   family, the family over L, or two of c₂). bread1: 92 → c₂ = 1 (1034 flat px, 1.8 dots; one black dot stands alone,
+   the next touches two grey15 ones; black over the outline, 29, 711 px). The squares of 92 and the text of 85 on
+   the line aren't round. The shade is read against the regions under the dots as the family is (unmixEstimates),
+   radius and blur from its whole dot.
+   Each patch of dot ink (8-connected, D ≥ 0.5 in either reading, off the family's thin marks but for their pixels
+   inside a dot, by the same opening) goes to the shade when at least 0.2 of a dot's area of its flat pixels lies
+   within 6 units of a whole count (1–3) of the shade over the pixel's background and of none of the family's, and
+   twice the family's such votes; else to the family. By RGB distance, not by count: over the blue box a black dot
+   is 1.0 black and 1.98 grey15 dots, both whole within 0.02 by count but 18 units from two grey15 dots there.
+   Each family's mask takes the other's patches (`ceded`, no margin), and the shade takes the family's thin marks
+   (`sharedThin`): the outlines are 1.3 black dots, under SOLID_COUNT, so they would not be masked for it, and with
+   them its strips run through its own dots.
+
+Before the rejoin through the thin marks, pieces of black dots cut by outlines voted alone and three went to grey15
+(7 extras, 31 found); with it, 4.
+
+Full benchmark against part 1 alone: only bread1's row changed, 39 → 28 found for 24, P 0.615 → 0.857, R 1.000,
+extras 15 → 4 (in all 484 → 473, misses 1164 the same). Time the same (3220 → 3097 s summed, noise). Part 1 against
+the run before it: bread1 40 → 39, economist misses 37 → 38. The 4 extras: 3 in the pile at the bottom, where the
+box's bottom edge and the whisker cap make a bar about 20 px thick under 4 dots, too thick to mask as a line; 1 a
+double on a black dot over an outline, deep in a stack.
+
+Limits:
+- A patch holding dots of both shades goes whole to one of them; bread1 has none.
+- The shade's α is the family's, with one level measured; the notes say so.
+- The family itself is found only through `style.js nestedLevels`, which needs a plausible first reading and 20
+  pieces of a color to set it aside: in bread1 the axis title's 85 and small marks of 92 supply both. Without them
+  (the synthetic test's scene with neither) the scan reads one opaque family of 117.
+- One whole dot standing alone is the evidence of the shade's shape, with its area and an overlap; the bench showed
+  no other image taking a shade.
+
+Tests: a line under translucent dots masked through them, horizontal and diagonal (every dot found, 10 for 10);
+bread1's scene drawn (grey15 and black, the outline, the blue box, the 85 text and 92 marks: two families, each with
+exactly its dots within 1.5 px); the style test's squares and text making no shade; bread1 (two families, recall 1,
+at most 5 extras) and the families test's bread1 (two families, at most 30 dots). Mutations each fail a test: no
+shades, no shared thin marks, votes against the page only, no ceded mask (the synthetic and bread1), no rejoin
+(bread1 only), no lines through dots (the line test). 411 tests pass. In the app: bread1 scans as two translucent
+families (α 0.60, r 13.5 and 13.4), each note in Details, and Find dots gives 28; no console errors (but a 404 from
+an `#image=` URL tried by mistake).
