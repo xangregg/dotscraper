@@ -168,7 +168,8 @@ as poorly determined rather than silently placed or dropped.
   frame of a panel; gridlines are long light lines spanning the plot area at regular spacing.
 - **Ticks:** short perpendicular runs at regular spacing along an axis, or the gridline positions.
 - **Tick values:** first, the user types the values of two ticks per axis, with the app proposing a guess from
-  regular spacing; later, optional OCR of the labels (open question 2).
+  regular spacing; since 2026-11-21 the app reads the labels itself where a scale confirms them (labels.js, open
+  question 2), and the user types or corrects the rest.
 - **Scale type:** linear, log (pathogen: 1, 2, 4, …, 64 equally spaced, plus a special 0 row) or categorical
   (beeswarms, dot plots: the output is the group, found by clustering dot x positions, and x within a group is
   jitter, not data). The user can override.
@@ -234,10 +235,11 @@ as poorly determined rather than silently placed or dropped.
 1. ~~Test image licensing.~~ **Decided:** `bench-local/` stays local and git-ignored (all but its README), with
    everything derived from the images (ground truth, crops, `index.json`). The deployed site will offer synthetic
    examples instead, and a benchmark on the real images runs only on machines that have them.
-2. **OCR for tick labels.** Still open after phase 4: label crops beside the value boxes make typing quick.
-   tesseract.js would be a runtime dependency (large, with a WASM file); a small
-   recognizer for digits, minus signs, decimal points and commas (single font per image, so glyphs can be
-   clustered and the user labels a cluster once) would not. Start with typed values; decide after phase 4.
+2. ~~OCR for tick labels.~~ **Decided: a small recognizer, no dependency** (2026-11-21). tesseract.js would be a
+   runtime dependency (large, with a WASM file); labels.js reads digits, signs and exponents by template, from the
+   shapes of 18 fonts (digit-templates.js), and offers only values a linear or log scale confirms. The label crops
+   and typed values remain for what it doesn't read. See "Reading tick labels" and "Tick values read into the Axes
+   panel" (2026-11-21) and the label benchmark.
 3. ~~Compositing space.~~ **Decided: sRGB values** (phase 0 measurements below). Recheck against canvas renders in
    phase 1.
 4. **Ground truth for dog-ages:** is the underlying data published? If not, hand annotation, with the dense
@@ -558,7 +560,8 @@ What the fit needed, found on the way:
       typed ticks' max distance from the fitted scale, flagged beyond 1 px); values remembered per image (pixel
       hash) in localStorage; axis and tick marks drawn on the view. Data coordinates in the Pixel readout, the dot
       hover and the CSV (`x`, `y`, `se_noise_x`, `se_noise_y`).
-- [ ] OCR of tick labels (open question 2) is still deferred; the label crops make typing quick.
+- [x] Tick labels read (open question 2): labels.js, in the app since 2026-11-21; the label crops make typing the
+      rest quick.
 
 **Measured (phase 4).** Detection takes 5–125 ms.
 
@@ -1268,18 +1271,24 @@ No other bench row changed. In the page: 171 dots, 2 flagged, no console errors.
 **Milestone 4.**
 
 - [ ] Ground truth and benchmark rows for each test image. (bench1–3 have exact truth for their 59 renderings.)
-      Status 2026-11-14: every bench-local image has truth but dog-ages-actual-size (derivable from dog-ages.json
-      through the measured 3× scale and offset); every bench-nature image has truth, but four lane CSVs (cells1,
-      hair1, protrusion3, tumour1) can't be scored until the bench pairs category ticks with lanes.
+      Status 2026-11-28: every image in bench-local, bench-nature, bench-plos, bench-pmc, bench-r and bench-r2 has
+      truth (a JSON placed by hand or a CSV of data) and a row in RESULTS.md, but two: dog-ages-actual-size (still
+      derivable from dog-ages.json through the measured 3× scale and offset) and bench-plos funnel, kept for its
+      labels written along the y axis (bench-pmc's funnel is another figure, with truth). The four lane CSVs (cells1,
+      hair1, protrusion3, tumour1) are scored since 2026-11-15 ("Bench: tick pairing for data truth").
 
 ### Phase 6 — Polish and deploy
 - [x] Layout and editing review (2026-11-12, below).
 - [x] About panel (2026-11-14, below).
 - [x] CSV and truth JSON export, copy to clipboard (Copy table), URL state (`#image=`), dark theme.
-- [ ] Optional OCR of tick labels (open question 2).
+- [x] Tick labels read (open question 2; 2026-11-21, labels.js).
 - [x] Move dot, Clear all, Copy table and Save CSV (2026-11-13, below).
 - [x] README.md (2026-11-14).
-- [ ] GitHub Pages deploy (from the branch root, no workflow needed) and live-site check.
+- [x] GitHub Pages deploy (from the branch root, no workflow needed) and live-site check. Pages builds `main` at
+      `/`; its first deployment was 2026-11-21, and each push to main deploys. Checked 2026-11-28 at
+      https://xangregg.github.io/dotscraper/: the page loads in user mode (no test-image list, the onboarding
+      steps), and a drawn image of 20 dots opened there gave one family at r 8.0 and 20 dots, with no console
+      messages.
 
 **About panel and README** (2026-11-14). An About button at the toolbar's end opens a modal `<dialog>` (Esc and its
 Close button close it; the view's keys are ignored while it's open): what the app does and how (analysis by
