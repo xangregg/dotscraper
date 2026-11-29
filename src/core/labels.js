@@ -98,6 +98,13 @@ const SIGN_MIN_HEIGHT = 0.45;
 // WORD_GAP ends any other word
 const TIMES_MAX_GAP = 0.9;
 const SIGN_READ = { x: '×' }; // a template's character to the sign it is read as, where they differ
+// A letter after a number multiplies it by a power of ten: d3's SI format ("50k", "0.2M") and K for thousands. Told by
+// templates as the signs are, as tall as digits (bench-d3 si: k scores 0.98 and M 0.96–0.97, 0.39 at most as any
+// digit). Left out of the unit signs, though it ends every label: before, si's labels read 50 and 0.2, a scale off by
+// 10³ and 10⁶. (No m, µ or n: a trailing m is as often meters. A unit in every label that is one of these letters,
+// kelvin or molar, would be read as a multiplier.)
+const MULTIPLIERS = { k: 3, K: 3, M: 6, G: 9, T: 12 };
+const MULTIPLIER_SIGNS = Object.keys(MULTIPLIERS).join('');
 const SIGN_LIKENESS = 0.85; // correlation of two labels' glyphs at which they are one unit sign
 // A label found cleanly on its own, its digits within this of the shared line's height, is read where it was found
 const OWN_LINE_TOL = 1; // px
@@ -678,7 +685,7 @@ export function classifySign(grid, signs, templates = DIGIT_TEMPLATES) {
 // tall as a digit, the others lower. loose: the second reading's LOOSE_SIGN_MIN_SCORE.
 function glyphSign(cover, g, H, loose) {
     const h = g.y1 - g.y0;
-    const signs = (h >= DIGIT_MIN_HEIGHT * H ? 'E' : '') + (h <= SIGN_MAX_HEIGHT * H && h >= SIGN_MIN_HEIGHT * H ? 'e+×x' : '');
+    const signs = (h >= DIGIT_MIN_HEIGHT * H ? 'E' + MULTIPLIER_SIGNS : '') + (h <= SIGN_MAX_HEIGHT * H && h >= SIGN_MIN_HEIGHT * H ? 'e+×x' : '');
     if (!signs)
         return null;
     const s = classifySign(glyphGrid(cover, g), signs);
@@ -751,10 +758,15 @@ function glyphsRead(found, signs = [0, 0]) {
     }
     // (a dash after the number is no minus sign: a tick mark, or the dash of a range)
     const trimmed = number.text.replace(/-+$/, '');
+    // a multiplier after the number: its power of ten is written as an "e" would give it ("4.1M" is 4.1e6, where
+    // 4.1 × 10⁶ is 4099999.9999999995)
+    const power = MULTIPLIERS[trimmed.at(-1)];
+    const digits = power ? trimmed.slice(0, -1) : trimmed;
     // thousands separators go; what is left must be a plain number
-    const plain = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed) ? trimmed.replace(/,/g, '') : trimmed;
+    const plain = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(digits) ? digits.replace(/,/g, '') : digits;
     // (… or one with its power of ten after an "e", which Number reads as written: "1e+05", "2.5E-3")
-    return { text: trimmed, value: /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(plain) ? Number(plain) : null, score: number.score, box };
+    const value = power ? (/^-?(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(`${plain}e${power}`) : null) : /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(plain) ? Number(plain) : null;
+    return { text: trimmed, value, score: number.score, box };
 }
 
 /**
@@ -793,7 +805,7 @@ function unitSigns(founds) {
             const sign = founds.every((f, i) => {
                 const g = at(f);
                 const tall = g.y1 - g.y0 >= DIGIT_MIN_HEIGHT * f.height;
-                return tall && classifyDigit(grids[i]).score < DIGIT_MIN_SCORE && correlation(grids[i], grids[0]) >= SIGN_LIKENESS;
+                return tall && classifyDigit(grids[i]).score < DIGIT_MIN_SCORE && classifySign(grids[i], MULTIPLIER_SIGNS).score < SIGN_MIN_SCORE && correlation(grids[i], grids[0]) >= SIGN_LIKENESS;
             });
             if (!sign)
                 break;

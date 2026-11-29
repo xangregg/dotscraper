@@ -151,19 +151,22 @@ test('templates: every font has ten digits, and each digit is told by the other 
     }
 });
 
-test('templates: every font has the signs of scientific notation, told by the other fonts\' templates; no digit is more like one', () => {
+test('templates: every font has the signs of scientific notation and the multipliers, told by the other fonts\' templates; no digit is more like one', () => {
     for (const font of DIGIT_TEMPLATES) {
-        assert.equal(Object.keys(font.signs).join(''), 'eE+×x', font.name);
+        assert.equal(Object.keys(font.signs).join(''), 'eE+×xkKMGT', font.name);
         const others = DIGIT_TEMPLATES.filter(f => f !== font);
         for (const [sign, grid] of Object.entries(font.signs)) {
             assert.equal(grid.length, TEMPLATE_WIDTH * TEMPLATE_HEIGHT);
-            const found = classifySign(grid, 'eE+×x', others);
+            // (the multipliers are tried with E, the glyphs as tall as digits, the others with each other)
+            const found = classifySign(grid, 'eE+×x'.includes(sign) ? 'eE+×x' : 'EkKMGT', others);
             // (a typed "x" is read as the multiplication sign it stands for)
             assert.equal(found.sign, sign === 'x' ? '×' : sign, `${font.name} ${sign}`);
-            assert.ok(found.score >= 0.75, `${font.name} ${sign}: ${found.score}`);
+            // (an M varies the most between fonts: told from the others' at 0.70 in Times bold, 0.68 in Menlo; Courier's
+            // K at 0.74)
+            assert.ok(found.score >= ('eE+×x'.includes(sign) ? 0.75 : 0.65), `${font.name} ${sign}: ${found.score}`);
         }
         for (const [digit, grid] of Object.entries(font.digits))
-            assert.ok(classifySign(grid, 'eE+×x').score < classifyDigit(grid, others).score, `${font.name} ${digit}`);
+            assert.ok(classifySign(grid, 'eE+×xkKMGT').score < classifyDigit(grid, others).score, `${font.name} ${digit}`);
     }
 });
 
@@ -1064,4 +1067,28 @@ test('regression: x labels slanted 45° are read turned back, whole past their b
         const b = axes.x.ticks[i].label;
         assert.ok(Math.abs(r.box[2] - b[2]) <= 3 && Math.abs(r.box[1] - b[1]) <= 3 && r.box[3] >= b[3] + 5 && r.box[0] < b[0], `box ${r.box} for ${b}`);
     });
+});
+
+test('readAxisLabels: a multiplier after a number ("500K", "1.5M") multiplies it, label by label', () => {
+    // not the same letter in every label (no unit sign), and none on 0. 4.1 × 10⁶ is 4099999.9999999995: the values
+    // are exact as written
+    const { image } = labeled({ xLabels: ['0', '500K', '1M', '1.5M', '2M'], yLabels: ['0', '4.1M', '8.2M', '12.3M'] });
+    const x = axisValues(image, 'x');
+    assert.deepEqual(x.texts, ['0', '500K', '1M', '1.5M', '2M']);
+    assert.deepEqual(x.scale?.values, [0, 5e5, 1e6, 1.5e6, 2e6]);
+    assert.deepEqual(axisValues(image, 'y').scale?.values, [12300000, 8200000, 4100000, 0]);
+});
+
+test('regression: d3\'s SI labels, "0.2M" and "50k" in every label, are multiplied and not left out as unit signs (bench-d3 si, log-log)', () => {
+    // before: the letter dropped as a unit sign, and a scale through 0.2 to 2 and -10 to 50 (the label bench's two
+    // wrong axes)
+    const si = readImage(BENCH_D3 + 'si.png');
+    const { x, y } = readTickLabels(si, detectAxes(si));
+    assert.deepEqual(x.read.map(r => r?.text), ['0M', '0.2M', '0.4M', '0.6M', '0.8M', '1M', '1.2M', '1.4M', '1.6M', '1.8M', '2M']);
+    assert.deepEqual(x.scale?.values, [0, 2e5, 4e5, 6e5, 8e5, 1e6, 1.2e6, 1.4e6, 1.6e6, 1.8e6, 2e6]);
+    assert.deepEqual(y.scale?.values, [5e4, 4e4, 3e4, 2e4, 1e4, 0, -1e4]);
+    // log-log's y labels, "1M" to "1": before, the four with letters read "1?" and "100?", unread
+    const loglog = readImage(BENCH_D3 + 'log-log.png');
+    const r = readTickLabels(loglog, detectAxes(loglog));
+    assert.deepEqual(r.y.read.filter(t => t).map(t => t.text), ['1M', '100k', '10k', '1k', '100', '10', '1']);
 });

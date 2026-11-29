@@ -21,8 +21,8 @@ const FONTS = [
 const SIZES = [12, 14, 16, 18, 21, 25, 30, 40, 56]; // px, font size: digits 0.7 of it tall, 8–40 px as in figures
 const OFFSETS = [0, 0.5]; // px, each way: where the digit falls on the pixel grid
 // "1e+05" and "2 × 10³": the letter of the exponent in both cases, the plus, and the multiplication sign with the
-// letter typed for it
-const SIGNS = 'eE+×x';
+// letter typed for it. Then the multipliers after a number: "50k", "0.2M" (d3's SI format, and K for thousands)
+const SIGNS = 'eE+×xkKMGT';
 const PROBE = '0123456789mmWWll';
 const WHITE = [[255, 255, 255]];
 

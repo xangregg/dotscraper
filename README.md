@@ -29,10 +29,10 @@ the axes turn positions into data values. Everything runs in the browser, with t
 
 1. **Axes and tick values.** The axes are long straight lines (carried on past dots drawn over them), a filled
    panel's edges, rows of tick marks with no line, or gridlines, with tick marks along them and label boxes beside
-   the ticks. The labels are read as numbers by matching their glyphs
-   against the shapes of digits and signs in common fonts, including exponents and scientific notation ("1e+05",
-   "2 × 10³"). Values are offered only when the labels agree on one linear or log scale; otherwise you type them.
-   The plot's bounds also tell the next step where to look.
+   the ticks. The labels are read as numbers by matching their glyphs against the shapes of digits and signs in
+   common fonts, including exponents, scientific notation ("1e+05", "2 × 10³") and multipliers ("50k", "0.2M"), and
+   turned along the y axis or slanted 45° under the x axis. Values are offered only when the labels agree on one
+   linear or log scale; otherwise you type them. The plot's bounds also tell the next step where to look.
 2. **Dot families.** One family per dot color. The page is the most common color; the image's other colors are
    clustered and each cluster is tested as dots:
    - A **translucent** family's pixels lie on the line from the page's color toward the dots' color, at a few

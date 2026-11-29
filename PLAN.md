@@ -5883,3 +5883,29 @@ other axis unchanged (the 19 lane axes and the rest without a scale stay without
 labels, so the benchmark doesn't move. Reading both of rotated's axes takes about 100 ms. Tests (`labels.test.js`):
 sci's y labels (fails at `LOOSE_SIGN_MIN_SCORE` 0.72) and rotated's x labels, values and boxes (fails without the
 slanted reading, with the band ending at the boxes, at 1×, or with the boxes not turned back).
+
+#### Multipliers after a number: si's two wrong axes (2026-11-29)
+
+The label bench's only wrong axes were bench-d3 si's: d3's SI format puts a letter on every label ("0M", "0.2M" …
+"2M"; "−10k" … "50k"), and `unitSigns`, which leaves out a glyph alike at the end of every label (a "%", a unit),
+left the letter out: scales through 0 to 2 and −10 to 50, off by 10⁶ and 10³, accepted because the labels agree
+with each other. Now a letter after a number multiplies it (`labels.js`, `MULTIPLIERS`): k and K by 10³, M by 10⁶,
+G by 10⁹, T by 10¹², written as an "e" would give it (4.1 × 10⁶ is 4099999.9999999995, "4.1e6" is exact).
+
+- The letters are templates as the signs of scientific notation are (`tools/digit-fonts.js` SIGNS; the templates
+  regenerated, every digit and sign before unchanged), tried for a glyph as tall as the digits, with E. Si's k
+  scores 0.98 and its M 0.96–0.97, and at most 0.39 as any digit. Each is told from the other fonts' templates,
+  though an M varies the most: 0.70 in Times bold, 0.68 in Menlo, Courier's K 0.74 (the test's bar for them is
+  0.65, 0.75 for the others); no digit is more like a letter than like a digit in another font.
+- `unitSigns` leaves a glyph that reads as a multiplier on the label, so a letter on every label and a different
+  letter on each ("500K", "1M", "1.5M") are read alike.
+- Not m, µ or n (d3's milli, micro, nano): a trailing m is as often meters. A unit on every label that is one of
+  these letters, K for kelvin or M for molar, would be read as a multiplier; units are mostly in the title.
+
+Label bench: si's two axes solved (11 of 11 and 7 of 7 read), and log-log's y axis reads all seven of its labels
+("1M", "100k", "10k", "1k" were unread); bench-d3 56 → 58 of 59 axes solved, 457 → 477 of 523 labels read right, 0
+wrong anywhere (was 2). Elsewhere only lane axes' unread text changes (letters read in words, "G?G?"), none with a
+scale. The fit doesn't use the labels, so the benchmark doesn't move. Tests (`labels.test.js`): the templates'
+letters, a synthetic axis of "500K" to "2M" and one of "4.1M" to "12.3M" (fails without reading the letters,
+without the multiplying, or with the multiplying as a product), si's and log-log's labels (fails also when
+`unitSigns` takes the letters).
