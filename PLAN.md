@@ -5909,3 +5909,29 @@ scale. The fit doesn't use the labels, so the benchmark doesn't move. Tests (`la
 letters, a synthetic axis of "500K" to "2M" and one of "4.1M" to "12.3M" (fails without reading the letters,
 without the multiplying, or with the multiplying as a product), si's and log-log's labels (fails also when
 `unitSigns` takes the letters).
+
+#### log-x's last label on its own tick (2026-11-29)
+
+Bench-d3 log-x's x axis has 46 ticks, the minor ones between the powers of ten, all found where they are. Its last
+label, "100,000" (36 px wide), was cut: `labelsOnSide` searched for labels half a tick spacing past the end ticks,
+and with the minor ticks the spacing is 12.9 px, so the word ended at 623, 6 px past its tick, and its middle (611)
+was on the minor tick at 611.4. The truth placed through the ticks put 10⁵ there, 5 px left of its own, and the 21
+dots past x ≈ 545 px were 1.9 to 4.1 px off the truth (P/R 0.860); the label bench left the axis without a scale
+(1, 10 read, and 100,000 on a tick that doesn't fit them). Along an x axis the search now reaches past the end
+ticks by half a spacing or by its own depth (`LABEL_SEARCH_FRACTION`, 0.08 of the height), whichever is more
+(`axes.js`). A y axis keeps half a spacing: a label along it is a line of text tall. Reaching its depth there too
+(0.15 of the width) flipped the clipped-dots test's side (`layers.test.js`): its y axis is misread (ticks at the
+dots' rims, a known case), and the plot side had won because the real tick marks' pieces outnumbered the dots in
+the search; the farther search took in more dots on the plot's side.
+
+- log-x: P/R 0.860 → 1.000, RMSE 0.23 → 0.08 px; its x axis solved on a log scale from 1, 10 and 100,000.
+  "100", "1,000" and "10,000" still aren't read: 7 px digits, the last 0 of two touching scores 0.55, and a comma
+  touches the 0 after it. The scale gives their values.
+- The axes of every bench image before and after: other changes are x labels at the ends cut before and whole now
+  (log-log's, adults1's last, comment1's "1920" by 26 px) and microplastics1's "600" at its last x tick found (it
+  had no label). Full benchmark (with the y axes searched as far too, which changed bench3's top y labels by 2 px,
+  adults1's and alloys' merged title, and no row): no other row moved; summed time 3221.8 → 3231.0 s (+0.3%, at 5
+  jobs). With x alone, adults1 benched again: unchanged.
+- Label bench: bench-d3 58 → 59 of 59 axes solved (all), labels read unchanged; 0 wrong.
+- Tests: log-x's last label is its own tick's and whole (`axes.test.js`), and its labels fit a log scale with the
+  decades 1 to 100,000 (`labels.test.js`); both fail with the search ending half a spacing past the end ticks.

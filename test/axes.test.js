@@ -1038,3 +1038,14 @@ test('regression: latency, a column of minus signs is no row of tick marks', { s
     assert.equal(ax.y, null, `y axis at ${ax.y?.line?.pos}`);
     assert.deepEqual(plotBounds(ax), { left: null, right: null, top: null, bottom: null });
 });
+
+test('regression: bench-d3 log-x, the last label is its own tick\'s among minor ticks, and whole', { skip: !hasD3('log-x') && 'bench-d3 absent' }, () => {
+    // before: the labels were searched half a spacing past the end ticks, and with the minor ticks the spacing is
+    // 12.9 px: "100,000", 36 px wide, was cut 6 px past its tick, and its middle fell on the minor tick before it. The
+    // truth placed through the ticks put 10⁵ there, 5 px left (21 dots 1.9 to 4.1 px off)
+    const { ax, want } = d3Axes('log-x');
+    assert.equal(ax.x.ticks.length, 46);
+    sameTicks(ax.x.ticks.filter(t => t.label).map(t => t.pos), want.x, 'log-x x labeled');
+    const last = ax.x.ticks[ax.x.ticks.length - 1];
+    assert.ok(last.label[0] < last.pos - 15 && last.label[2] > last.pos + 15, `last label ${last.label} around ${last.pos}`);
+});

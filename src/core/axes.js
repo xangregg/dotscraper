@@ -1281,8 +1281,14 @@ function labelsOnSide(image, backgrounds, axis, ticks, side, reachFrom, maxWidth
     if (c1 <= c0)
         return labels;
     const spacing = ticks.length > 1 ? (ticks[ticks.length - 1].pos - ticks[0].pos) / (ticks.length - 1) : reach;
-    const a0 = Math.max(0, Math.floor(ticks[0].pos - spacing / 2));
-    const a1 = Math.min(h ? width : height, Math.ceil(ticks[ticks.length - 1].pos + spacing / 2));
+    // past the end ticks by half a spacing; along an x axis, by the search's depth where that is more: a label there is
+    // as wide as its text, and with minor ticks the spacing is no measure of that (bench-d3 log-x: 46 ticks 12.9 px
+    // apart, and its last label, "100,000", cut 6 px past its tick had its middle on the minor tick before it). Along
+    // a y axis a label is a line of text tall, within half a spacing even among minor ticks; reaching farther there let
+    // a clipped-dots test's dots on the plot side outnumber its tick marks' pieces and win the side (layers.test.js)
+    const beyond = h ? Math.max(spacing / 2, reach) : spacing / 2;
+    const a0 = Math.max(0, Math.floor(ticks[0].pos - beyond));
+    const a1 = Math.min(h ? width : height, Math.ceil(ticks[ticks.length - 1].pos + beyond));
     const rect = h ? [a0, c0, a1, c1] : [c0, a0, c1, a1];
     // Tick labels form a column (y) or row (x) at a consistent gap from the ticks; axis titles and other text are
     // farther out. Keep words whose gap is within half a label height of the smallest gap.

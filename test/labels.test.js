@@ -1092,3 +1092,15 @@ test('regression: d3\'s SI labels, "0.2M" and "50k" in every label, are multipli
     const r = readTickLabels(loglog, detectAxes(loglog));
     assert.deepEqual(r.y.read.filter(t => t).map(t => t.text), ['1M', '100k', '10k', '1k', '100', '10', '1']);
 });
+
+test('regression: bench-d3 log-x\'s x labels fit a log scale, its last on its own tick', () => {
+    // before: "100,000" on the minor tick before its own (axes.js labelsOnSide) and no scale; 1, 10 and 100,000 read,
+    // "100", "1,000" and "10,000" not (7 px digits, the last 0 of two touching scores 0.55; a comma touching a 0)
+    const logx = readImage(BENCH_D3 + 'log-x.png');
+    const axes = detectAxes(logx);
+    const { x } = readTickLabels(logx, axes);
+    assert.equal(x.scale?.type, 'log');
+    const labeled = axes.x.ticks.map((t, i) => (t.label ? x.scale.values[i] : null)).filter(v => v !== null);
+    assert.deepEqual(labeled, [1, 10, 100, 1000, 10000, 100000]);
+    assert.equal(x.read[axes.x.ticks.length - 1]?.value, 100000);
+});
