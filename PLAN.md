@@ -6007,7 +6007,8 @@ scanned below 20 px and around a 722 px piece (723 radii with the old step).
   song-cents (6 families) 18.6 → 8.7 s, protrusion1 (4) 15.8 → 7.5, reward (2) 19.7 → 13.0, beeswarm-boxplot (2)
   24.3 → 14.9. `runFit`'s progress bar and its stop with partial results assume one family at a time.
 - *Masks in the fit workers*: `fitInputFor` builds the other families' masks on the main thread when a fit starts
-  (wages2025 8.2 s, protrusion1 7.5 s of a frozen page).
+  (protrusion1 7.5 s of a frozen page, its four masks in Node). (wages2025's 8.2 s mask, said here at first, is its
+  only family's: the selected family's, built when it is selected, not at Find dots.)
 - No SharedArrayBuffer: it needs cross-origin isolation headers, which GitHub Pages can't send, so each worker gets
   its own copy of the image (wages2025: 64 MB a worker).
 - *Shared results*: `opaqueGround` is called again with the same inputs on the same image across stages and passes
@@ -6046,5 +6047,18 @@ Two of the timing entry's items, done in the app; the bench and the tests still 
   (ERR_CONNECTION_RESET on shades.js), as three workers loaded their modules at once with a cold cache; the scan then
   failed to start. Two retries loaded cleanly. Not on GitHub Pages; if it recurs, start the other workers once the
   first has loaded its modules.
-- Still to do: the other families' masks are built on the main thread when a fit starts (`fitInputFor`: wages2025
-  8.2 s, protrusion1 7.5 s); building them in the fit workers would end that freeze.
+- Still to do then: the other families' masks were built on the main thread when a fit started; done below.
+
+#### The other families' masks built in the fit workers (2026-11-29)
+
+Find dots built every family's mask but the selected one's on the page (`fitInputFor`), freezing it. Now `runFit`
+sends those families' estimate, style and mask options (`fitJobFor`), and the fit worker builds the mask and the fit
+input itself (`buildMask`, `fitInput`; the status says "building its mask"); the selected family's mask, already
+built for the view, goes as before. The clip edges are read once per fit for all the families (`clipsNow`), not
+once per family. song-cents in the app (six families): the click blocked the page 2017 ms before, 512 ms now on the
+first Find dots (the text boxes and the page's stroke, read once per image and radius, remain), 103 ms on the next
+(68 ms of it copying the inputs to the workers); the same 324 dots, 7.5 s against 8.7.
+
+Not changed: the selected family's mask (`state.layers`) is built on the page when a family is selected or its style
+changes, which the view needs at once: wages2025, one family on a 4000 × 4000 image, has a mask that took 8.2 s in
+Node (not timed in the app). Building it in a worker would make the views wait on it.

@@ -200,9 +200,13 @@ function analysisImage() {
     return imageOf(state.current);
 }
 
-function maskOpts(k) {
-    // (the clip edges ask every family, each at the radius in effect: read again whenever a mask is built)
-    const clips = familyClips(state.axes, state.families.map((f, i) => ({ D: f.estimate.D, radius: styleOf(i)?.radius })), state.work.width, state.work.height);
+// The clip edges of every family (extract.js familyClips), each at the radius in effect: read again whenever masks
+// are built, from all the families at once.
+function clipsNow() {
+    return familyClips(state.axes, state.families.map((f, i) => ({ D: f.estimate.D, radius: styleOf(i)?.radius })), state.work.width, state.work.height);
+}
+
+function maskOpts(k, clips = clipsNow()) {
     return { ...maskOptions(state.axes, annotations(styleOf(k)?.radius), clips[k], strokeNow().mask), ...(k === state.current && state.dilate !== null ? { dilate: state.dilate } : {}) };
 }
 
@@ -228,6 +232,17 @@ function annotations(radius) {
         state.annotations.byRadius.set(radius, boxes);
     }
     return boxes;
+}
+
+/**
+ * What runFit sends a fit worker for one family: the fit input of the current family, whose mask is built, or what
+ * the worker needs to build another's mask and input (src/fit-worker.js), off the page.
+ */
+function fitJobFor(k, clips) {
+    if (k === state.current)
+        return { family: k, input: fitInputFor(k) };
+    const style = styleOf(k);
+    return { family: k, unmasked: { image: imageOf(k), estimate: state.families[k].estimate, style, maskOpts: maskOpts(k, clips) } };
 }
 
 /** What the fit needs for one family, with its overrides. */
@@ -1314,8 +1329,10 @@ function renderDotsSection() {
 
 // a family's progress within its own share of the bar, from the stage the fit reports
 function stageProgress(p) {
-    if (p.stage === 'starting' || p.stage === 'candidates')
-        return p.stage === 'starting' ? 0 : PROGRESS_CANDIDATES;
+    if (p.stage === 'starting' || p.stage === 'mask')
+        return 0;
+    if (p.stage === 'candidates')
+        return PROGRESS_CANDIDATES;
     if (p.stage === 'radius')
         return PROGRESS_RADIUS;
     return PROGRESS_CANDIDATES + (PROGRESS_ROUNDS_END - PROGRESS_CANDIDATES) * Math.min(1, p.round / MAX_ROUNDS);
@@ -1331,9 +1348,10 @@ function runFit() {
     setMode(null);
     state.fitStart = performance.now();
     const inputs = [];
+    const clips = clipsNow();
     state.families.forEach((f, k) => {
         if (f.enabled && styleOf(k)?.radius > 0)
-            inputs.push({ family: k, input: fitInputFor(k) });
+            inputs.push(fitJobFor(k, clips));
     });
     if (!inputs.length)
         return;
@@ -1345,7 +1363,10 @@ function runFit() {
     const queue = [...inputs];
     const slots = Math.max(1, (navigator.hardwareConcurrency || 2) - FIT_WORKERS_SPARE);
     state.fit = null;
-    const radiusOf = k => inputs.find(i => i.family === k).input.style.radius;
+    const radiusOf = k => {
+        const job = inputs.find(i => i.family === k);
+        return (job.input ?? job.unmasked).style.radius;
+    };
     // (the running fits stay listed: a stopped fit keeps what they had reached, stopFit asking after this)
     const endAll = () => {
         for (const { worker } of running.values())
@@ -1366,14 +1387,14 @@ function runFit() {
             return;
         const ps = [...running.entries()].map(([family, r]) => ({ family, p: r.p }));
         const least = ps.reduce((a, b) => (stageProgress(b.p) < stageProgress(a.p) ? b : a));
-        if (!done.length && ps.every(({ p }) => p.stage === 'starting'))
+        if (!done.length && ps.every(({ p }) => p.stage === 'starting' || p.stage === 'mask'))
             $('fit-progress').removeAttribute('value');
         else
             $('fit-progress').value = (done.length + ps.reduce((t, { p }) => t + stageProgress(p), 0)) / inputs.length;
         const secs = ((performance.now() - state.fitStart) / 1000).toFixed(1);
         const which = inputs.length > 1 ? `${familyName(least.family)} (${done.length} of ${inputs.length} done): ` : '';
         const p = least.p;
-        const stage = p.stage === 'starting' ? 'finding candidates' : p.stage === 'candidates' ? `${p.dots.length} candidates`
+        const stage = p.stage === 'starting' ? 'finding candidates' : p.stage === 'mask' ? 'building its mask' : p.stage === 'candidates' ? `${p.dots.length} candidates`
             : p.stage === 'radius' ? `radius refit, ${p.dots.length} dots` : `round ${p.round}, ${p.dots.length} dots`;
         setStatus(`${which}${stage}, ${secs} s`, 'running');
     };
@@ -1396,7 +1417,8 @@ function runFit() {
         setStatus(`Found ${n} dots${flagged ? `, ${flagged} flagged` : ''} in ${(ms / 1000).toFixed(1)} s`, 'done');
         fitChanged();
     };
-    const start = ({ family, input }) => {
+    const start = job => {
+        const { family } = job;
         const worker = new Worker(new URL('../fit-worker.js', import.meta.url), { type: 'module' });
         running.set(family, { worker, p: { stage: 'starting', round: 0, dots: [] } });
         worker.onmessage = e => {
@@ -1430,14 +1452,14 @@ function runFit() {
             if (state.worker === pool)
                 fail(workerFailure(e));
         };
-        worker.postMessage({ inputs: [{ family, input }], opts });
+        worker.postMessage({ inputs: [job], opts });
     };
     state.tick = setInterval(showProgress, STATUS_TICK);
     // a stopped fit keeps the finished families and what the running ones had reached
     state.stopFit = () => {
         const partial = [...done];
         for (const [family, r] of running) {
-            if (r.p.stage !== 'starting')
+            if (r.p.stage !== 'starting' && r.p.stage !== 'mask')
                 partial.push({ family, dots: r.p.dots.map(d => ({ ...d, flags: [] })), radius: radiusOf(family), sigma: NaN });
         }
         return inOrder(partial);

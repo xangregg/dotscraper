@@ -52,7 +52,7 @@ src/core/               pure algorithms: image.js (hash, pixel access, color tes
 src/ui/                 main.js (state, panel), view.js (canvas zoom/pan/click, dot and axis marks), overlays.js,
                         axes-panel.js (tick values, read from the labels or typed, ticks added or removed by hand, scales, data coordinates), input.js,
                         tour.js (the About steps numbered on the page: with labels on load, as numbers beside About)
-src/fit-worker.js       module worker running fitDots for a family, posting progress (main.js runFit runs several)
+src/fit-worker.js       module worker running fitDots for a family (building its mask, but the selected family's), posting progress (main.js runFit runs several)
 src/scan-worker.js      module Web Worker running the scan for dot families (extract.js scanFamilies), or one pass of it, posting progress
 bench-local/            test images, index.json, ground truth in truth/<name>.json (px) or <name>.csv (data
                         cells, ticks in the header): LOCAL ONLY, git ignores all
