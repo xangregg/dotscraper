@@ -88,6 +88,21 @@ const THROUGH_DEEP_EXCESS = 1; // overlap count
 const MASK_DILATE_BASE = 1; // px
 const OVER_INK_TOL = 15; // 0–255 units (RGB distance): an edge ink this close to a family drawn over this one is its
 const MASK_DILATE_BLURS = 2; // px per px of edge blur
+// Next to a black mark over an opaque colored family's dots, a pixel off the family's mix with its background may be
+// that mix darkened by the mark's antialiased edge: the dot under the mark's edge. It is masked, as unknown, but the
+// mask grows from the mark, not from it (beeswarm-boxplot: (212, 20, 24) and (214, 26, 28) beside the box plot's
+// black lines, read as other ink, widened the mask over the red dots crossing them to 18 px for the line's 12, and
+// most of the 26 red dots missed were on the lines, 13 now; a gray family reads such pixels along its own line, up
+// to MAX_MIX in opaque.js, and its dots there were found). Read as a mix of the background, the color and black,
+// black and background each at most SHADE_MAX_BLACK of it (the mark's edge over the page is no dot), within
+// SHADE_OFF_REL of the color's contrast. Not for a gray, nor when another family's color is the family's darkened.
+// Not in the scan: read there as the dot, they made myeloid1's orange dots 0.3 px larger, and lost culicine three
+// of its four families.
+const SHADE_MAX_BLACK = 0.3;
+const SHADE_OFF_REL = 0.12; // × the distance from the background to the color
+const SHADE_REACH = 4; // px from a black pixel
+const SHADE_BLACK_MAX = 60; // 0–255 units: a pixel whose channels average at most this is black
+const SHADE_MIN_CHROMA = 30; // 0–255 units (max − min channel): below it a color is a gray
 // Beyond the axes is no data, only labels, whose round glyphs ("0") read as small dots (bench2 tiny-dots: three dots
 // in the "100" below the x axis). Pixels farther out than this are masked; a dot centered on the axis line (data at
 // the scale's end) keeps every pixel.
@@ -1100,6 +1115,66 @@ function outlineLayers(estimate, width, height, opts) {
     return { classes, thin: new Uint8Array(n), mask, dilate: 0, stats };
 }
 
+// The other-ink pixels of an opaque colored family that are its mix with its background darkened by a black mark's
+// edge (SHADE_MAX_BLACK says why), 1 per pixel; null when the family isn't one to read so. O(pixels), and
+// O(SHADE_REACH²) more per other-ink pixel.
+function shadedOther(image, estimate, classes) {
+    const fm = estimate.familyMeasure;
+    const c = estimate.style.color;
+    if (estimate.style.alpha < 1 || !fm?.background || fm.outline || fm.stroke || Math.max(...c) - Math.min(...c) < SHADE_MIN_CHROMA)
+        return null;
+    const cc = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+    const darker = O => {
+        const s = (O[0] * c[0] + O[1] * c[1] + O[2] * c[2]) / cc;
+        return s >= 1 - SHADE_MAX_BLACK && s <= 1 && Math.hypot(O[0] - s * c[0], O[1] - s * c[1], O[2] - s * c[2]) <= SHADE_OFF_REL * Math.sqrt(cc);
+    };
+    if ((fm.inkColors ?? []).some(darker))
+        return null;
+    const { width, height, data } = image;
+    const w = fm.background;
+    // pixel − w = a (c − w) + k (black − w), least squares in a and k
+    const a0 = c[0] - w[0];
+    const a1 = c[1] - w[1];
+    const a2 = c[2] - w[2];
+    const m11 = a0 * a0 + a1 * a1 + a2 * a2;
+    const m12 = -(a0 * w[0] + a1 * w[1] + a2 * w[2]);
+    const m22 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+    const det = m11 * m22 - m12 * m12;
+    if (det <= 0)
+        return null;
+    const tol = SHADE_OFF_REL * Math.sqrt(m11);
+    const black = q => data[4 * q] + data[4 * q + 1] + data[4 * q + 2] <= 3 * SHADE_BLACK_MAX;
+    const nearBlack = p => {
+        const x = p % width;
+        const y = (p - x) / width;
+        for (let yy = Math.max(0, y - SHADE_REACH); yy <= Math.min(height - 1, y + SHADE_REACH); yy++) {
+            for (let xx = Math.max(0, x - SHADE_REACH); xx <= Math.min(width - 1, x + SHADE_REACH); xx++) {
+                if (black(yy * width + xx))
+                    return true;
+            }
+        }
+        return false;
+    };
+    const out = new Uint8Array(width * height);
+    for (let p = 0; p < out.length; p++) {
+        if (classes[p] !== CLASS_OTHER || black(p))
+            continue;
+        const v0 = data[4 * p] - w[0];
+        const v1 = data[4 * p + 1] - w[1];
+        const v2 = data[4 * p + 2] - w[2];
+        const y1 = a0 * v0 + a1 * v1 + a2 * v2;
+        const y2 = -(w[0] * v0 + w[1] * v1 + w[2] * v2);
+        const a = (m22 * y1 - m12 * y2) / det;
+        const k = (m11 * y2 - m12 * y1) / det;
+        // (1 − a − k is the background's share)
+        if (k < 0 || k > SHADE_MAX_BLACK || 1 - a - k > SHADE_MAX_BLACK || a + k > 1 + SHADE_OFF_REL)
+            continue;
+        if (Math.hypot(v0 - a * a0 + k * w[0], v1 - a * a1 + k * w[1], v2 - a * a2 + k * w[2]) <= tol && nearBlack(p))
+            out[p] = 1;
+    }
+    return out;
+}
+
 // Which of an opaque family's edgeInk values (layers.js buildMask) are inks of families drawn over it: a lookup by value,
 // or null when there are none
 function overInk(fm) {
@@ -1266,11 +1341,16 @@ export function buildMask(image, estimate, opts = {}) {
     // dot partly under it paid for every pixel of that ink it covered, and the fit dropped it: delta1's purple under
     // black, 18 found for 24). Against a family drawn under this one it is this one's edge, and stays.
     const over = overInk(estimate.familyMeasure);
+    const shaded = shadedOther(image, estimate, classes);
     const seedMask = new Uint8Array(n);
     for (let p = 0; p < n; p++)
-        seedMask[p] = classes[p] === CLASS_OTHER || thin[p] || (over && over[estimate.familyMeasure.edgeInk[p]]) ? 1 : 0;
+        seedMask[p] = (classes[p] === CLASS_OTHER && !shaded?.[p]) || thin[p] || (over && over[estimate.familyMeasure.edgeInk[p]]) ? 1 : 0;
     fillBoxes(seedMask, width, height, opts.exclude);
     const mask = dilate(seedMask, width, height, r);
+    if (shaded) {
+        for (let p = 0; p < n; p++)
+            mask[p] ||= shaded[p];
+    }
     // the other shade's dots, with no margin: their edges are the page's color going toward the dots, as this one's
     if (estimate.ceded) {
         for (let p = 0; p < n; p++)

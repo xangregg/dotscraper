@@ -6,6 +6,7 @@ import { distanceTransform, dilate, opening, buildMask, components8, plotClips, 
 import { estimateStyle } from '../src/core/style.js';
 import { synthGraph, SYNTH_PRESETS, scatterPoints } from '../src/core/synth.js';
 import { readImage, readPng } from '../tools/png.mjs';
+import { renderDots, solidImage, toRgba } from '../src/core/render.js';
 import { extractAll } from '../src/core/extract.js';
 import { readTruthJson } from '../tools/truth-json.mjs';
 import { matchDots } from '../src/core/metrics.js';
@@ -589,4 +590,42 @@ test('regression: adults1, the 2 px lines taken as thin marks are not the corner
     assert.ok(m.missed.length <= 1, `${m.missed.length} missed`);
     // 0.0998 before opaque pairs were merged (fit.js MERGE_OPAQUE_RADII), 0.1000 after
     assert.ok(m.rmse <= 0.11, `rmse ${m.rmse.toFixed(3)} px`);
+});
+
+// Dots of one color on a white page and a black line 6 px wide over them, its edges soft over two pixels.
+function crossedImage(width, height, dots, color, lineX) {
+    const im = renderDots(solidImage(width, height, [255, 255, 255]), dots, { color, alpha: 1, radius: 9 });
+    // the line's coverage per column: a box from lineX to lineX + 6, then smoothed by [1, 2, 1] / 4
+    const box = x => Math.max(0, Math.min(x + 1, lineX + 6) - Math.max(x, lineX));
+    const cover = x => (box(x - 1) + 2 * box(x) + box(x + 1)) / 4;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const c = cover(x);
+            for (let ch = 0; ch < 3; ch++)
+                im.data[3 * (y * width + x) + ch] *= 1 - c;
+        }
+    }
+    const rgba = toRgba(im);
+    return { ...rgba, data: Uint8ClampedArray.from(rgba.data, v => Math.round(v)) };
+}
+
+test('regression: a black line over red dots is masked no wider where it crosses a dot, as over gray ones (beeswarm-boxplot\'s box lines)', () => {
+    const width = 200;
+    const height = 110;
+    const dots = [[30, 30], [60, 30], [140, 30], [170, 30], [30, 80], [60, 80], [140, 80], [170, 80], [100, 30], [100, 80]].map(([x, y]) => ({ x, y }));
+    const masked = (mask, y) => {
+        let k = 0;
+        for (let x = 80; x < 120; x++)
+            k += mask[y * width + x];
+        return k;
+    };
+    const through = color => {
+        const image = crossedImage(width, height, dots, color, 97.3);
+        return masked(buildMask(image, estimateStyle(image)).mask, 30);
+    };
+    // through a crossed dot's center: red or blue darkened by the line's edge is the dot's, as darker grays are a
+    // gray family's (10 px for red and blue when they grew the mask, 9 for gray)
+    const gray = through([154, 154, 154]);
+    for (const color of [[245, 7, 7], [30, 100, 220]])
+        assert.ok(through(color) <= gray, `${color}: ${through(color)} px masked through the dot, gray ${gray}`);
 });

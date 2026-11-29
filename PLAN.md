@@ -6062,3 +6062,37 @@ first Find dots (the text boxes and the page's stroke, read once per image and r
 Not changed: the selected family's mask (`state.layers`) is built on the page when a family is selected or its style
 changes, which the view needs at once: wages2025, one family on a 4000 × 4000 image, has a mask that took 8.2 s in
 Node (not timed in the app). Building it in a worker would make the views wait on it.
+
+#### beeswarm-boxplot: red dots under the box plot's lines (2026-11-29)
+
+The red family's mask was wider along the box plot's black lines than the gray family's, and widest where a red dot
+crossed one: at the box's left side, 18 px against the 12 of the line over the page, against 11 for gray. Next to the
+line, the red darkened by its antialiased edge ((212, 20, 24), (214, 26, 28): the image is a JPEG-noisy screenshot,
+its lines soft over 3–4 px) is off the red family's mix with the page, so it read as other ink (D NaN), and the mask
+grew around it by its margin (2.8 px). A gray family's darker grays lie on its own mix with the page, read as its own
+up to MAX_MIX (opaque.js), so gray dots there kept their pixels. 26 of the 398 red truth dots were missed, most of
+them on the lines: the box's sides, the median line, the whisker line; 10 gray.
+
+Tried, in the scan: reading those pixels as the dot (opaque.js mixReader, a mix of the background, the color and black
+with black at most 0.3, D its share of what the black leaves). beeswarm-boxplot R 0.921 → 0.947, but anywhere it
+lost families (culicine 4 → 1, R 0.922 → 0.391; aerobic 7 → 6, R 0.869 → 0.748: a measure told of no other family read
+a darker family's dots as its own) and changed the noisy-matching choice of healer and tegner; limited to pixels
+within 3 px of a black one, it no longer helped beeswarm-boxplot (its lines' darkest pixels are (66, 0, 0), restored
+chroma) and still made myeloid1's orange dots 0.3 px larger (RMSE 0.007 → 0.268) and mortality lose 2 dots. Not kept.
+
+Kept, in the mask only (layers.js shadedOther, buildMask): an other-ink pixel of an opaque colored family (not a gray,
+not outlined or stroked) that is its mix with its background darkened by black, black and background each at most
+SHADE_MAX_BLACK (0.3) of it, within SHADE_OFF_REL (0.12) of the color's contrast, and within SHADE_REACH (4 px) of a
+black pixel (channels averaging at most 60), is masked without the margin; the mark's own pixels keep it. Not when
+another family's color is the family's darkened (inkColors). The scan is unchanged. Tried and not kept: a 1 px margin
+on those pixels (beeswarm-boxplot R 0.940 → 0.932, myeloid1 unchanged).
+
+Bench (against the previous run; all else the same): beeswarm-boxplot 662 → 672, P 0.989 → 0.994, R 0.921 → 0.940
+(red misses 26 → 13, red extras 6 → 3; the misses left are dots centered on the box's left side and under the thick
+median line); reward P 0.927 → 0.939, R 0.930 → 0.944; crystal1 P 0.985 → 0.987; expression P and R 0.978 → 1.000;
+violin-beeswarm 711 → 717, P 0.986 → 0.978 (extras along the violins' dark center lines); RMSE only: myeloid1 0.007 →
+0.092 (one of three overlapping orange dots under a line moved 0.4 px; the pixels beyond the line's darkened edge are
+pure orange now unmasked), rvat 0.004 → 0.131 (not looked into), aerobic 0.385 → 0.402. Test (synthetic): a black line
+with soft edges over red, blue and gray dots is masked no wider through a red or blue dot than through a gray one (10
+px for red and blue before, 9 for gray). Not a crop of beeswarm-boxplot: a crop's estimate reads its background as a
+pale red, (249, 144, 144), so it doesn't reproduce the case, and the whole image takes over two minutes.
