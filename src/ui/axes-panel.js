@@ -332,8 +332,10 @@ function labelCrop(image, tickBox, readBox) {
  * @param {function(AxisEntry): void} onChange  the new entry
  * @param {{on: boolean, toggle: function(): void}} adding  whether a click in the image adds a tick to this axis
  *   now, and the switch for it
+ * @param {function(number|null, 'hover'|'focus'): void} onHighlight  the tick (index into the axis in effect) whose
+ *   row the pointer is over, or whose row has the focus (editing its value), and null when it leaves
  */
-export function renderAxis(el, name, detected, entry, detectedReading, image, onChange, adding) {
+export function renderAxis(el, name, detected, entry, detectedReading, image, onChange, adding, onHighlight) {
     el.replaceChildren();
     const head = document.createElement('h3');
     head.textContent = `${name.toUpperCase()} axis`;
@@ -401,6 +403,14 @@ export function renderAxis(el, name, detected, entry, detectedReading, image, on
     const table = document.createElement('table');
     axis.ticks.forEach((t, i) => {
         const tr = table.insertRow();
+        // (mouseover, not mouseenter: a row drawn anew under a still pointer is entered at its first move)
+        tr.addEventListener('mouseover', () => onHighlight(i, 'hover'));
+        tr.addEventListener('mouseleave', () => onHighlight(null, 'hover'));
+        tr.addEventListener('focusin', () => onHighlight(i, 'focus'));
+        tr.addEventListener('focusout', e => {
+            if (!tr.contains(e.relatedTarget))
+                onHighlight(null, 'focus');
+        });
         tr.insertCell().append(labelCrop(image, t.label, reading?.read[i]?.box));
         const input = document.createElement('input');
         input.type = 'text';

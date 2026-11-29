@@ -5935,3 +5935,17 @@ the search; the farther search took in more dots on the plot's side.
 - Label bench: bench-d3 58 → 59 of 59 axes solved (all), labels read unchanged; 0 wrong.
 - Tests: log-x's last label is its own tick's and whole (`axes.test.js`), and its labels fit a log scale with the
   decades 1 to 100,000 (`labels.test.js`); both fail with the search ending half a spacing past the end ticks.
+
+#### A tick picked out in the image from its row (2026-11-29)
+
+To check a tick against its value, its row in the Axes section now picks it out in the image: while the pointer is
+over the row or one of its fields has the focus (editing the value), a green line runs on either side of the tick
+across the whole image, apart so the tick mark and the dots along it stay in sight, stopping at a box around its
+label (the label as read, or the box axes.js found), each over a white casing for dark and colored images
+(`view.js` `setHighlight`). The row is shaded in the same green (`styles.css`). The row under the pointer is shown
+over the one being edited, and leaving it shows that one again. Editing a tick out of view at the current zoom pans
+the view just enough to show it (`reveal`); a pointer passing over rows moves nothing. It is shown with the Axes
+marks off too. The rows are drawn anew after a change, which clears it until the pointer next moves or a field
+takes the focus. Checked in the browser on bench-d3 log-x: hovering "100,000"'s row, editing "1" at 4× (panned to
+x 56.5), Tab to the next row, a click away clearing it, light and dark. The About text says so, and now lists 50k
+and slanted x labels among the labels read.

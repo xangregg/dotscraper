@@ -107,8 +107,9 @@ the axes turn positions into data values. Everything runs in the browser, with t
    double ring, and the Residual view shows what the dots don't explain.
 4. Fix with Add, Remove and Move (Option-click edits without refitting the dots nearby), and mark a flagged dot
    you have checked reviewed with Flag.
-5. Check the tick values read from the labels, or type them where none were read, for data units; then Copy
-   table or Save CSV.
+5. Check the tick values read from the labels, or type them where none were read, for data units (hovering or
+   editing a tick's row in the Axes section picks out its tick and label in the image); then Copy table or Save
+   CSV.
 
 The About panel in the app has the details and the keys.
 

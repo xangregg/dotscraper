@@ -27,7 +27,7 @@ const MARK_CROSS = 4; // CSS px, half-length of a dot's center cross
 // matched the legend.
 const MARK_CASING = 1; // CSS px
 const MARK_CASING_COLOR = '#fff';
-export const MARK_COLORS = { ok: '#1d5fd6', flagged: '#d9342b', close: '#c2189b', selected: '#f0a000', axis: '#e07800' };
+export const MARK_COLORS = { ok: '#1d5fd6', flagged: '#d9342b', close: '#c2189b', selected: '#f0a000', axis: '#e07800', highlight: '#12a150' };
 // dots of a family almost on one another: their marks coincide, so the group gets one more ring this far outside
 // all of them, or farther with a thick stroke
 const CLOSE_RING_GAP = 4; // CSS px
@@ -38,6 +38,14 @@ const CLOSE_RING_GAP_LINES = 2.5; // × the stroke width
 const CLOSE_RING_MAX_RADII = 2; // × the dots' radius, to the far side of the farthest dot
 const AXIS_TICK_MARK = 7; // CSS px, half-length of a tick marker across its axis
 const AXIS_DASH = 5; // CSS px, the dashes and gaps of a tick placed by hand, drawn across the image
+// The tick of the axes panel's row under the pointer or being edited: a line on either side of it across the whole
+// image, apart so the tick mark itself and the dots along it stay in sight, and a box around its label. Each over a
+// white casing, as the marks are, to show on dark and colored images alike.
+const HIGHLIGHT_LINE = 2.5; // CSS px
+const HIGHLIGHT_GAP = 4; // CSS px from the tick to either line
+const HIGHLIGHT_BOX_PAD = 3; // CSS px around the label
+const HIGHLIGHT_CASING = 1.5; // CSS px of white on either side of each line
+const REVEAL_MARGIN = 40; // CSS px: a tick revealed lies at least this far inside the view
 
 /**
  * @param {object} opts
@@ -67,6 +75,7 @@ export function createView({ stage, canvas, onHover, onClick, onZoom }) {
     let closeGroups = []; // indices into marks.dots of each group of 'close' dots, one shared ring each
     let axisMarks = null; // [{ dir: 'h'|'v', pos, from, to, ticks: [pos], across: [pos] }]
     let guide = null; // { dir: 'h'|'v', pos }: a line across the image, where a click would put a tick
+    let highlight = null; // { dir: 'h'|'v', pos, box }: a tick picked out (HIGHLIGHT_LINE)
 
     function draw() {
         const dpr = window.devicePixelRatio || 1;
@@ -89,6 +98,40 @@ export function createView({ stage, canvas, onHover, onClick, onZoom }) {
             drawMarks();
         if (guide)
             drawGuide();
+        if (highlight)
+            drawHighlight();
+    }
+
+    function drawHighlight() {
+        const { dir, pos, box } = highlight;
+        const pad = HIGHLIGHT_BOX_PAD / scale;
+        const path = new Path2D();
+        // (the lines stop at the label's box, which frames it: across it they would hide the label)
+        const along = dir === 'v' ? height : width;
+        const [skip0, skip1] = !box ? [along, along] : dir === 'v' ? [box[1] - pad, box[3] + pad] : [box[0] - pad, box[2] + pad];
+        for (const side of [-1, 1]) {
+            const at = pos + side * HIGHLIGHT_GAP / scale;
+            for (const [from, to] of [[0, Math.max(0, skip0)], [Math.min(along, skip1), along]]) {
+                if (to <= from)
+                    continue;
+                if (dir === 'v') {
+                    path.moveTo(at, from);
+                    path.lineTo(at, to);
+                }
+                else {
+                    path.moveTo(from, at);
+                    path.lineTo(to, at);
+                }
+            }
+        }
+        if (box)
+            path.rect(box[0] - pad, box[1] - pad, box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad);
+        ctx.strokeStyle = MARK_CASING_COLOR;
+        ctx.lineWidth = (HIGHLIGHT_LINE + 2 * HIGHLIGHT_CASING) / scale;
+        ctx.stroke(path);
+        ctx.strokeStyle = MARK_COLORS.highlight;
+        ctx.lineWidth = HIGHLIGHT_LINE / scale;
+        ctx.stroke(path);
     }
 
     function drawGuide() {
@@ -369,6 +412,41 @@ export function createView({ stage, canvas, onHover, onClick, onZoom }) {
             if (!g && !guide)
                 return;
             guide = g;
+            draw();
+        },
+        /**
+         * A tick to pick out, or null: { dir: 'v' (a vertical line at x = pos, an x axis's tick) or 'h' (at y = pos),
+         * pos (px), box ([x0, y0, x1, y1) px, its label's, or null) }.
+         */
+        setHighlight(h) {
+            if (!h && !highlight)
+                return;
+            highlight = h;
+            draw();
+        },
+        /**
+         * Pan, at the same zoom, just enough that a position across the image is in view, REVEAL_MARGIN inside it:
+         * nothing when it already is.
+         *
+         * @param {'h'|'v'} dir  'v': pos is an x; 'h': a y
+         * @param {number} pos  px
+         */
+        reveal(dir, pos) {
+            if (!source)
+                return;
+            const size = dir === 'v' ? stage.clientWidth : stage.clientHeight;
+            const origin = dir === 'v' ? originX : originY;
+            const margin = Math.min(REVEAL_MARGIN, size / 2) / scale;
+            const lo = origin + margin;
+            const hi = origin + size / scale - margin;
+            if (pos >= lo && pos <= hi)
+                return;
+            const shift = pos < lo ? pos - lo : pos - hi;
+            if (dir === 'v')
+                originX += shift;
+            else
+                originY += shift;
+            fitted = false;
             draw();
         },
         /** Dots to outline over the image, or null. */

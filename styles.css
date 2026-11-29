@@ -14,6 +14,9 @@
     --hint-ink: #fff;
     /* the step numbers (tour.js): orange, apart from the controls' blue */
     --step: #d96200;
+    /* an axes-panel row whose tick is picked out in the image: view.js MARK_COLORS.highlight */
+    --tick-highlight: #12a150;
+    --tick-highlight-soft: rgba(18, 161, 80, 0.12);
     color-scheme: light;
 }
 
@@ -33,6 +36,8 @@
         --hint-bg: rgba(240, 239, 236, 0.9);
         --hint-ink: #0b0b0b;
         --step: #e8771a;
+        --tick-highlight: #12a150;
+        --tick-highlight-soft: rgba(18, 161, 80, 0.22);
         color-scheme: dark;
     }
 }
@@ -895,6 +900,17 @@ input.needed::placeholder {
 .axis td {
     padding: 1px 4px 1px 0;
     vertical-align: middle;
+}
+
+/* the row whose tick is picked out in the image (main.js highlightTick): under the pointer, or being edited */
+.axis tr:hover td,
+.axis tr:focus-within td {
+    background: var(--tick-highlight-soft);
+}
+
+.axis tr:hover td:first-child,
+.axis tr:focus-within td:first-child {
+    box-shadow: inset 3px 0 0 var(--tick-highlight);
 }
 
 .axis td.px {

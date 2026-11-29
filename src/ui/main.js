@@ -70,6 +70,10 @@ const STATUS_TICK = 250; // ms between updates of the elapsed time while a fit r
 
 const JPEG_NAME = /\.jpe?g$/i;
 
+// The axes panel's row under the pointer, and the one being edited: { k, i } each, or null. The one under the pointer
+// is shown when there is one.
+let tickHighlight = { hover: null, focus: null };
+
 let loads = 0; // counts image loads and rescans, so a slow one that a newer one overtook drops its result
 
 const $ = id => document.getElementById(id);
@@ -1603,10 +1607,13 @@ function setAxisEntry(k, entry) {
 }
 
 function renderAxesPanel() {
+    // (the rows are drawn anew: a row hovered or edited is entered again at the pointer's next move or the next focus)
+    tickHighlight = { hover: null, focus: null };
+    view.setHighlight(null);
     for (const k of ['x', 'y']) {
         const mode = `tick-${k}`;
         renderAxis($(`axis-${k}`), k, state.axes?.[k] ?? null, state.axisEntries[k], state.axisReadings[k], state.image, entry => setAxisEntry(k, entry),
-            { on: state.mode === mode, toggle: () => setMode(state.mode === mode ? null : mode) });
+            { on: state.mode === mode, toggle: () => setMode(state.mode === mode ? null : mode) }, (i, how) => highlightTick(k, i, how));
     }
     const s = scales();
     const note = [];
@@ -1628,6 +1635,28 @@ function renderAxesPanel() {
     });
     $('axes-summary').textContent = state.image ? summary.join(' · ') : '';
     refreshAxisMarks();
+}
+
+// Pick out in the image the tick of a row the pointer is over or that is being edited, its label boxed (view.js
+// setHighlight); a tick being edited out of view is panned into it, while a pointer passing over rows moves nothing.
+function highlightTick(k, i, how) {
+    const was = tickHighlight.hover ?? tickHighlight.focus;
+    tickHighlight[how] = i === null ? null : { k, i };
+    const now = tickHighlight.hover ?? tickHighlight.focus;
+    const axis = now && axisOf(now.k);
+    const t = axis?.ticks[now.i];
+    if (!t) {
+        view.setHighlight(null);
+        return;
+    }
+    const dir = now.k === 'x' ? 'v' : 'h';
+    // (a click in a row's field hovers it first: the tick shown is then the edited one, by hover)
+    if (how === 'focus' && i !== null && now.k === k && now.i === i)
+        view.reveal(dir, t.pos);
+    if (was?.k === now.k && was?.i === now.i && how === 'hover')
+        return;
+    const reading = readingInEffect(state.axes[now.k], state.axisReadings[now.k], state.axisEntries[now.k]);
+    view.setHighlight({ dir, pos: t.pos, box: reading?.read[now.i]?.box ?? t.label ?? null });
 }
 
 function refreshAxisMarks() {
