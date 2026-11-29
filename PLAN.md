@@ -1276,6 +1276,8 @@ No other bench row changed. In the page: 171 dots, 2 flagged, no console errors.
       derivable from dog-ages.json through the measured 3× scale and offset) and bench-plos funnel, kept for its
       labels written along the y axis (bench-pmc's funnel is another figure, with truth). The four lane CSVs (cells1,
       hair1, protrusion3, tumour1) are scored since 2026-11-15 ("Bench: tick pairing for data truth").
+      bench-d3 (2026-11-28) has a CSV and a row for each of its 30, 7 of them not scored (ticks unmatched or no
+      family).
 
 ### Phase 6 — Polish and deploy
 - [x] Layout and editing review (2026-11-12, below).
@@ -5657,3 +5659,35 @@ the inferred-level condition; either alone excludes it (α 0.72 is just past the
 no test of its own. 413 tests pass. The app: the note, the box's hint and the status say why noisy matching was turned
 on (no family, more families, or as many with more overlaps shown; the status said "no dot family" for all three);
 fibers finds 46, no console errors.
+
+#### bench-d3: thirty figures drawn by d3 on a canvas (2026-11-28)
+
+A third rendered set (`bench-d3/`, committed as 2ff7b81): d3 7.9.0 on an HTML canvas in headless Chrome
+(`make.html`, `make.js`, `node bench-d3/make.mjs`), 30 scatterplots and dot plots in d3's and Observable Plot's
+styles, each with a CSV of its points in data units and its ticks in the header, as bench-r2 has. They vary the
+colors (one to six), alpha, darker and white outlines, rings, marker size, legends and text, gridlines, number
+formats (thousands, decimals, SI, "e" notation, U+2212), log scales, turned labels, and lines, bands, error bars, box
+plots, jittered strips and a beeswarm. d3 is an exact dev dependency, served from `node_modules` for the generator
+only. The bench, the label bench and the results table list the set. As drawn, before any change for them:
+
+| images | found | what fails |
+|---|---|---|
+| alpha-heavy, alpha-light, annotated, decimals, fill-alpha-stroke, large, lm-band-under, lm-line, quadrants, si, strip-jitter, thousands | all, P 1.000 | |
+| groups3, lm-band-over, stroke-darker | +3, +5, +2 | the legend's keys (3, 2, 2); lm-band-over's other 3 on the orange line over the dots; stroke-darker's one miss found 0.1 px away in the other color's family |
+| error-bars, box-dots, groups-alpha, groups6 | +1, −1, −1, −1 | one each, not checked (error-bars' extra where bars cross a cluster of dots) |
+| hollow | 146 for 150 | rings overlapping rings |
+| stroke-white | 189 for 220, R 0.859 | dots r 6 outlined in white, opaque: 29 of the 31 missed show under 0.26 of their fill past later dots, but found dots go down to 0.12 |
+| dense | 2157 for 2500, R 0.831, P 0.963 | 2500 black dots at α 0.15 at 2x: 423 missed, 80 extras, not checked |
+| log-x | P/R 0.860 | the truth placed 1.9 to 4.1 px off past x ≈ 545 px: 10^5 paired with a minor tick |
+| basic, sci | ticks unmatched | a dot on the y axis line: no y tick found past it (4 of 6, 5 of 6), kept as the finding |
+| smooth, beeswarm | ticks unmatched | no x ticks found (smooth: horizontal gridlines only), none at all (beeswarm: no domain lines) |
+| log-log, rotated | ticks unmatched | 13 and 20 ticks found for 5 and 7 labeled (gridlines at every minor tick); 10 x ticks for 9 (labels turned 45°) |
+| tiny | no family | opaque dots r 1.5 |
+
+23 of 30 scored: 6175 found for 6545, 482 missed and 113 extras, 12 at P = R = 1.000. Label bench: 46 of 49 axes
+solved, 381 of 441 labels read; the two wrong are si's (`0.2M`, `50k` read without their suffix, which the bench
+doesn't use: it places truth through the ticks alone); log-x's x axis is left without a scale (3 of 6 read). The
+rest of the full benchmark is unchanged (every other row the same but for time). RESULTS.md has the set's table with
+a note per image. Candidates, in rough order of reach: ticks on gridline-only and domain-less axes (smooth,
+beeswarm), a dot on an axis line ending the tick search (basic, sci), minor log ticks (log-x, log-log), white-outlined
+opaque dots, and dots of r 1.5 (tiny).
