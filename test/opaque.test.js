@@ -10,7 +10,7 @@ import { fitDots } from '../src/core/fit.js';
 import { synthGraph, SYNTH_PRESETS, scatterPoints } from '../src/core/synth.js';
 import { matchDots } from '../src/core/metrics.js';
 import { readPng, readImage } from '../tools/png.mjs';
-import { createDotModel, solidImage, toRgba } from '../src/core/render.js';
+import { createDotModel, renderDots, solidImage, toRgba } from '../src/core/render.js';
 import { estimateFamilies } from '../src/core/families.js';
 import { laneCentersFromDots, readTruthCsv, truthPixels, truthPixelsByTicks } from '../tools/truth-csv.mjs';
 import { readTruthJson, truthFromExport, isDotsExport } from '../tools/truth-json.mjs';
@@ -1817,4 +1817,67 @@ test('regression: the radius scan steps by a share of the radius, 0.5 px below 2
     assert.ok(large.at(-1) > 1.2 * 722.3, `last ${large.at(-1)}`);
     for (let i = 1; i < large.length; i++)
         assert.ok(large[i] / large[i - 1] <= 1.025 + 1e-12, `step ${large[i - 1]} -> ${large[i]}`);
+});
+
+// bench-d3/make.js's beeswarm: each dot, in order of y, at the offset (px) nearest the lane's center that clears the
+// dots already placed, their centers 2r + gap apart (a negative gap overlaps them)
+function swarmOffsets(ys, r, gap) {
+    const d = 2 * r + gap;
+    const order = ys.map((_, i) => i).sort((i, j) => ys[i] - ys[j]);
+    const dx = new Array(ys.length);
+    const placed = [];
+    for (const i of order) {
+        const close = placed.filter(j => Math.abs(ys[j] - ys[i]) < d);
+        const candidates = [0];
+        for (const j of close) {
+            const h = Math.sqrt(d * d - (ys[j] - ys[i]) ** 2);
+            candidates.push(dx[j] - h, dx[j] + h);
+        }
+        const clear = c => close.every(j => (c - dx[j]) ** 2 + (ys[i] - ys[j]) ** 2 >= d * d - 1e-6);
+        dx[i] = candidates.filter(clear).sort((a, b) => Math.abs(a) - Math.abs(b) || a - b)[0];
+        placed.push(i);
+    }
+    return dx;
+}
+
+test('regression: swarms of opaque dots each overlapping its neighbors by 1 px are a family at their radius', () => {
+    // The distance transform's radius is past r where three dots overlap, and Hough sees only the swarm's rim: before,
+    // no family (this seed: neither color; swarm-box-pair the same). Now the downward scan finds r and the union of
+    // the dots passes the dot test. (The purple swarm of this seed is still missed.)
+    const rng = createRng(3);
+    const width = 240;
+    const height = 220;
+    let im = solidImage(width, height, [255, 255, 255]);
+    for (const [cx, color] of [[60, [123, 50, 148]], [180, [27, 158, 119]]]) {
+        const ys = Array.from({ length: 80 }, () => 110 + 30 * rng.normal());
+        const dx = swarmOffsets(ys, 4, -1);
+        im = renderDots(im, ys.map((y, i) => ({ x: cx + dx[i], y })), { color, alpha: 1, radius: 4 });
+    }
+    const rgba = toRgba(im);
+    const image = { ...rgba, data: Uint8ClampedArray.from(rgba.data, v => Math.round(v)) };
+    const green = estimateStyle(image).candidates.find(c => Math.hypot(...c.seed.map((v, ch) => v - [27, 158, 119][ch])) < 6);
+    assert.ok(green, 'the green swarm is a family');
+    near(green.radius, 4, 0.25, 'its radius');
+});
+
+test('regression: bench-d3 swarm-box-pair, two swarms of dots overlapping by 1 px under box plots, found at r 4', { skip: !existsSync(`${D3}swarm-box-pair.png`) && 'bench-d3 absent' }, () => {
+    // before: "No dot family found", no candidate color at all (transform radii 5.5 and 4.74, no strong center at or
+    // above them)
+    const image = readImage(`${D3}swarm-box-pair.png`);
+    const fams = estimateStyle(image).candidates.filter(c => c.kind === 'opaque');
+    assert.equal(fams.length, 2);
+    for (const f of fams)
+        near(f.radius, 4, 0.25, `${f.seed.map(Math.round)}'s radius`);
+    // and text (grader1, protrusion3: a downward scan from DOT_MIN_RADIUS's transform radius to its floor) is none:
+    // the black of the box plots and labels is no family here
+    assert.ok(!fams.some(f => Math.max(...f.seed) < 60), 'no black family');
+});
+
+test('regression: the downward radius scan takes no text (grader1\'s gray, protrusion3\'s black)', { skip: !(existsSync(`${PLOS}grader1-10.1371-journal.pone.0361887.png`) && existsSync(`${NATURE}protrusion3-10.1038-s41586-026-11063-9.png`)) && 'bench-plos grader1 or bench-nature protrusion3 absent' }, () => {
+    // Their text colors' transform radius is DOT_MIN_RADIUS's, 3.5, and the strong centers kept doubling down to the
+    // scan's floor, 3: taken there, gray 105 (16 strong) and black 21 (40) were families of 194 and 16 extra dots
+    for (const file of [`${PLOS}grader1-10.1371-journal.pone.0361887.png`, `${NATURE}protrusion3-10.1038-s41586-026-11063-9.png`]) {
+        const fams = estimateStyle(readImage(file)).candidates.filter(c => c.kind === 'opaque');
+        assert.deepEqual(fams.map(f => f.seed.map(Math.round)), [], file);
+    }
 });

@@ -187,6 +187,24 @@ const RADIUS_SCAN_KEEP = 0.75; // of the most strong centers, at the largest rad
 // is a dot's center wherever a dot touches the line, so measureOpaque tries again around the radii the pieces give
 // (componentRadii), ± this fraction.
 const COMPONENT_SCAN = 0.25;
+// Dots that each overlap their neighbors (a beeswarm drawn with spacing below 1) do the opposite: where three overlap,
+// the union holds a deeper disc than any dot, and the upper quartile of the peaks is past r (swarm-box-pair, r 4: 5.5
+// and 4.74, no strong center at or above them, 7 and 8 at 3.8). When nothing above shows the dots, smaller radii are
+// tried, this far apart, down to RADIUS_SCAN_MIN of the transform's, and the largest with DOT_MIN_STRONG strong
+// centers taken (their count only grows below the dots' radius, as smaller circles fit inside the joined dots).
+const RADIUS_DOWN_STEP = 0.25; // px
+const RADIUS_SCAN_MIN = 0.6; // × the distance transform's radius
+// … and while each step down at least doubles the strong centers, the next is taken: arcs at the dots' radius set in
+// at once, a quarter px above it only chance ones show (synthetic swarm, r 4: 3 strong at 4.25, 16 at 4, 18 at 3.75).
+// A count still doubling at the scan's last radius has no such onset: text's strokes, whose transform radius is
+// DOT_MIN_RADIUS's (grader1's gray: 1 strong at 3.25, 16 at 3; protrusion3's black: 7, then 40), and no radius is taken.
+const RADIUS_DOWN_JUMP = 2;
+// Hough sees only such a swarm's rim, its inner dots having no edge of their own, so coverage stays low (swarm-box-pair:
+// 0.23 and 0.18 at r 4). A family whose radius that scan found may show its dots by their union instead: an opening
+// by a disc of PACKED_OPEN_RADII × r keeps PACKED_MIN_SHARE of its pixels (0.73 and 0.84 there; text and lines
+// thinner than the dots keep little)
+const PACKED_OPEN_RADII = 0.75;
+const PACKED_MIN_SHARE = 0.6;
 const HUE_RING_MIN_CHROMA = 30; // 0–255 units (max − min channel) a fill needs for a ring in its hue (kite2: 127)
 const RING_PAGE_REACH = 3; // px …
 const RING_PAGE_MIN_SHARE = 0.3; // … of the page, for this share of a ring's color (hueRings)
@@ -1026,6 +1044,7 @@ export function measureOpaque(scan, color, others = [], outline = null, opts = {
     let coverage = 0;
     let dotsUnder = 0;
     let coverageUnder = 0;
+    let packed = null;
     let found = [];
     let under = [];
     if (radiusPlausible(radius, isolated.length, tiny)) {
@@ -1044,11 +1063,14 @@ export function measureOpaque(scan, color, others = [], outline = null, opts = {
         dotsUnder = at.under.length;
         under = at.under.map(c => ({ x: c.x, y: c.y }));
         coverageUnder = dotsUnder ? shareInDiscs(ofFamily, [...at.centers, ...at.under], radius, width, height) : coverage;
+        if (at.down)
+            packed = openedShare(D, width, height, PACKED_OPEN_RADII * radius);
     }
     const pixels = mask.reduce((t, v) => t + v, 0);
     return {
         kind: 'opaque', seed: color, outline, stroke, line, background: B, table, D, isolated, radius, dots, strongDots, coverage, pixels,
         dotsUnder, coverageUnder,
+        ...(packed === null ? {} : { packed }),
         edgeInk, inkColors: ground.others, centers: found, centersUnder: under,
         ...(byFill ? { fillRadius: byFill.fillRadius } : {}),
         ...(tiny ? { tiny } : {}),
@@ -1443,6 +1465,7 @@ function dotCenters(scan, ground, cover, shape, fillRadius) {
     };
     const strong = cs => cs.filter(c => c.arc >= DOT_STRONG_ARC).length;
     let centers = centersAt(radius);
+    let down = false;
     // The distance transform underestimates the radius where dots touch; packed past the dot test, larger radii
     // are tried by Hough. Its evidence leans small in a packed swarm (neighbors cut more of each arc as the radius
     // grows), so the largest radius keeping RADIUS_SCAN_KEEP of the most strong, filled centers is taken
@@ -1476,15 +1499,33 @@ function dotCenters(scan, ground, cover, shape, fillRadius) {
                     tried.splice(0, tried.length, ...around);
             }
         }
+        if (Math.max(0, ...tried.map(t => t.n)) < DOT_MIN_STRONG) {
+            const r1 = Math.max(DOT_MIN_RADIUS, RADIUS_SCAN_MIN * radius);
+            let found = null;
+            let onset = false;
+            for (let r = radius - RADIUS_DOWN_STEP; r >= r1; r -= RADIUS_DOWN_STEP) {
+                const cs = centersAt(r);
+                const n = strong(cs);
+                if (found && n < RADIUS_DOWN_JUMP * found.n) {
+                    onset = true;
+                    break;
+                }
+                if (found || n >= DOT_MIN_STRONG)
+                    found = { r, cs, n, down: true };
+            }
+            if (found && onset)
+                tried.splice(0, tried.length, found);
+        }
         const pick = tried.filter(t => t.n >= RADIUS_SCAN_KEEP * Math.max(0, ...tried.map(t => t.n))).pop();
         if (pick && pick.n > strong(centers)) {
             centers = pick.cs;
             radius = pick.r;
+            down = !!pick.down;
         }
     }
     const all = last.r === radius ? last.all : houghAt(radius);
     const edgeSeen = c => c.arc >= DOT_MIN_ARC || c.arc >= DOT_STRONG_ARC * (1 - hiddenShare(D, c, radius, width, height));
-    return { centers, radius, under: all.filter(c => edgeSeen(c) && partlyFilled(c, rfOf(radius))) };
+    return { centers, radius, down, under: all.filter(c => edgeSeen(c) && partlyFilled(c, rfOf(radius))) };
 }
 
 // The share of a circle's circumference with other ink (D NaN) or the image's border within HIDDEN_EDGE_REACH of it:
@@ -1503,6 +1544,19 @@ function hiddenShare(D, c, radius, width, height) {
         }
     }
     return hidden / HIDDEN_EDGE_STEPS;
+}
+
+// The share of a family's pixels (D over 0.5) that an opening by a disc of radius r keeps: nearly all of a union of
+// overlapping discs larger than r, little of text or lines thinner than 2r. O(pixels · r²) (layers.js opening).
+function openedShare(D, width, height, r) {
+    const m = new Uint8Array(D.length);
+    let all = 0;
+    for (let p = 0; p < D.length; p++) {
+        m[p] = D[p] > 0.5 ? 1 : 0;
+        all += m[p];
+    }
+    const kept = opening(m, width, height, r).reduce((t, v) => t + v, 0);
+    return all ? kept / all : 0;
 }
 
 // the share of a plane's pixels (> 0.5) that lie inside the discs of the given radius at the centers
@@ -1875,12 +1929,16 @@ function radiusPlausible(radius, isolatedCount, tiny = false) {
 
 /**
  * Whether a measured color is a dot family: a plausible radius, enough strong centers, and its pixels mostly inside
- * the dots, or isolated dots or many strong centers to make up for it.
+ * the dots, or isolated dots or many strong centers to make up for it. Measured at a radius the downward scan found
+ * (dotCenters), its pixels must be a union of such dots instead (PACKED_MIN_SHARE).
  *
  * @param {OpaqueMeasure} f
  * @returns {boolean}
  */
 export function isDotFamily(f) {
+    // (a radius from the downward scan is a packed swarm's, as dotCenters takes it: one only as that)
+    if (f.packed !== undefined)
+        return f.strongDots >= DOT_MIN_STRONG && f.coverage >= DOT_MIN_COVERAGE_ANY && f.packed >= PACKED_MIN_SHARE;
     return radiusPlausible(f.radius, f.isolated.length, f.tiny) && (f.strongDots >= DOT_MIN_STRONG || f.isolated.length >= DOT_MANY_ISOLATED) && f.coverage >= DOT_MIN_COVERAGE_ANY
         && (f.coverage >= DOT_MIN_COVERAGE || f.isolated.length >= DOT_MIN_ISOLATED || f.strongDots >= DOT_MANY_STRONG);
 }
@@ -1928,6 +1986,7 @@ export function opaqueFamilies(scan, translucent, ink = [], onProgress = null, r
     solidsInOutlineColor(search);
     siblingFills(search);
     fewSiblings(search);
+    packedSwarms(search);
     const paged = pageFilledFamily(scan);
     if (paged)
         search.out.push(paged);
@@ -2074,7 +2133,9 @@ function tryCluster(search, c) {
         return;
     const { fam, plain, ringed, found } = outlineReadings(search, c);
     fam.interior = share;
-    if (found)
+    // (a family whose radius only the downward scan found waits for the families found otherwise: at a sibling's
+    // radius it is measured by its own dots' size, not by where Hough's arcs set in; packedSwarms)
+    if (found && fam.packed === undefined)
         out.push(fam);
     else
         search.rejected.push(Object.assign(plain, { interior: share, ringed }));
@@ -2269,7 +2330,9 @@ function outlineRings(families) {
 // centers, coverage 0.21, and no family).
 function siblingFills(search) {
     const { out } = search;
-    const sibling = f => f.radius && out.some(g => !g.pageFill && Math.abs(f.radius - g.radius) <= SIBLING_RADIUS_TOL * g.radius) && !throughLayer(search, f.seed);
+    // (not a radius the downward scan found: where Hough's arcs set in is a quarter px off the dots' own size, which
+    // the sibling's radius is; siblingsAtFoundRadii measures it there)
+    const sibling = f => f.radius && f.packed === undefined && out.some(g => !g.pageFill && Math.abs(f.radius - g.radius) <= SIBLING_RADIUS_TOL * g.radius) && !throughLayer(search, f.seed);
     for (const f of search.rejected) {
         if (sibling(f) && radiusPlausible(f.radius, f.isolated.length) && siblingEvidence(search, f))
             out.push(f);
@@ -2352,6 +2415,16 @@ function siblingsAtFoundRadii(search) {
                 added = true;
             }
         }
+    }
+}
+
+// The colors left whose radius the downward scan found (dotCenters) and that pass the dot test by their union
+// (PACKED_MIN_SHARE): swarms of dots that each overlap their neighbors, with no sibling's radius to read them at.
+function packedSwarms(search) {
+    const { out } = search;
+    for (const f of search.rejected) {
+        if (f.packed !== undefined && isDotFamily(f) && !out.some(g => g === f || sameCluster(g.seed, f.seed)) && !throughLayer(search, f.seed))
+            out.push(f);
     }
 }
 

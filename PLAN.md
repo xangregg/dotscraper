@@ -6096,3 +6096,60 @@ pure orange now unmasked), rvat 0.004 → 0.131 (not looked into), aerobic 0.385
 with soft edges over red, blue and gray dots is masked no wider through a red or blue dot than through a gray one (10
 px for red and blue before, 9 for gray). Not a crop of beeswarm-boxplot: a crop's estimate reads its background as a
 pale red, (249, 144, 144), so it doesn't reproduce the case, and the whole image takes over two minutes.
+
+#### bench-d3: beeswarms with box plots over them (2026-11-29)
+
+Four figures after beeswarm-boxplot without its JPEG noise (bench-d3/make.js swarmBoxes): two to four lanes of
+opaque dots in a beeswarm, a color each, open black box plots drawn over them, the dots beyond the whiskers drawn
+last in their lane's color, outlined in black in three of the four. The styles vary: medians 3 to 7 px, whiskers
+solid, dashed or dotted, with caps or without, boxes 1 to 2 px, dots touching, apart by half a px or overlapping by 1.
+Scored by lane (y within each lane). First bench, nothing changed in src/:
+
+| image | dots | P | R | what fails |
+|---|---|---|---|---|
+| swarm-box-oscc | 700 | 1.000 | 0.987 | the 9 missed are under the 5 px medians (gray 5, red 4) |
+| swarm-box-four | 330 | 1.000 | 0.818 | East's orange family read at r 4.33 (the dots are 3.5, the others read 3.56): 60 of its 110 missed |
+| swarm-box-dashed | 460 | 0.991 | 0.680 | about 45 missed per lane, nearly all inside the boxes, between 2 px sides (4 px at 2x) and the 7 px median |
+| swarm-box-pair | 160 | – | – | no dot family found: no candidate color at all |
+
+swarm-box-pair's dots overlap their neighbors by 1 px; drawn half a px apart instead (not kept), the scan finds the
+purple family (r 4.5, 37 dots). So opaque dots that all overlap a neighbor give opaqueFamilies nothing to measure,
+though beeswarms drawn that way (R's beeswarm with spacing below 1) are common. Fixed in the next entry.
+Label bench: the four y axes solved, their 46 labels all read right (bench-d3 523 of 569, 63 of 63 axes, 0 wrong);
+the lane axes left without a scale, as they should be (lanes 3 → 7).
+
+#### Swarms of opaque dots that overlap their neighbors (2026-11-29)
+
+swarm-box-pair (above) found no family: no candidate color at all. Its dots, r 4, each overlap their neighbors by
+1 px. Where three overlap, the union holds a deeper disc than any dot, so the distance transform's radius (upper
+quartile of its peaks, opaque.js radiusFromDistance) was past r: 5.5 for the green, 4.74 for the purple. Hough found no
+strong center at or above those radii, and dotCenters only scans upward from them. Below them the dots show: 7 and 8
+strong at 3.8. Even at r, Hough sees only the swarm's rim (inner dots have no edge of their own): 17 and 13 centers,
+coverage 0.23 and 0.18, short of DOT_MIN_COVERAGE.
+
+Now (opaque.js dotCenters, packedSwarms, isDotFamily):
+- When neither the upward scan nor the pieces' radii find DOT_MIN_STRONG strong centers, radii are tried downward,
+  RADIUS_DOWN_STEP (0.25 px) apart, down to RADIUS_SCAN_MIN (0.6) of the transform's radius or DOT_MIN_RADIUS. The
+  first radius with DOT_MIN_STRONG strong centers is taken, and the next one down while it at least doubles the count
+  (RADIUS_DOWN_JUMP): arcs at the dots' radius set in at once (synthetic, r 4: 3 strong at 4.25, 16 at 4, 18 at 3.75).
+  If the count still doubles at the last radius tried, no onset was found and no radius is taken (text: grader1's
+  gray, 1 strong at 3.25 and 16 at 3; protrusion3's black, 7 then 40, from a transform radius of 3.5).
+- A family measured at such a radius is one only as a packed swarm: DOT_MIN_STRONG strong centers, DOT_MIN_COVERAGE_ANY,
+  and an opening by a disc of PACKED_OPEN_RADII (0.75) × r keeping PACKED_MIN_SHARE (0.6) of its pixels (openedShare;
+  swarm-box-pair 0.73 and 0.84, grader1's gray 0.56).
+- It waits for the families found otherwise (tryCluster rejects it, siblingFills skips it): where another family's
+  radius shows its dots (siblingsAtFoundRadii), it is measured there, since the onset of Hough's arcs can be a quarter
+  px off. The colors left are taken after fewSiblings (packedSwarms).
+
+Tried and not kept: taking the first radius with DOT_MIN_STRONG strong centers and accepting at once (synthetic swarms
+read 4.25 for 4, preempting the sibling radius the old code read them at; grader1 194 extras, protrusion3 16).
+
+Bench (all else unchanged): swarm-box-pair no family → 164 found, P 0.976, R 1.000 (both at r 4.0); swarm-box-four
+R 0.818 → 1.000 (East's orange, read at r 4.33 for 3.5 before: its transform's 4.11 showed nothing strong at or above
+it, the downward scan found 13 strong at 3.86, and the sibling stage measured it at the others' 3.56). Synthetic swarms
+in make.js's layout (two colors, 80 dots each, r 4, seeds 1–3): overlaps 0 and 0.5 as before; at overlap 1, seed 2's
+purple and seed 3's green are found now (3.75, 4.0), seed 3's purple is still missed. swarm-box-dashed is unchanged:
+its misses inside the boxes have another cause, not looked into. Tests: a synthetic swarm overlapping by 1 px (its green
+found at r 4 ± 0.25; nothing before), swarm-box-pair (two families at r 4), and grader1 and protrusion3 with no opaque
+family (fails without the onset rule). Not covered by a test: the packed-only rule in isDotFamily alone (the onset rule
+already keeps both texts out).

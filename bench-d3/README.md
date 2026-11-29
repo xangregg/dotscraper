@@ -1,10 +1,10 @@
 # bench-d3: scatterplots and dot plots drawn by d3 on a canvas
 
-Thirty-one figures drawn by d3 (7.9.0) on an HTML canvas for this project, to benchmark the finding of dots on another
+Thirty-five figures drawn by d3 (7.9.0) on an HTML canvas for this project, to benchmark the finding of dots on another
 renderer's antialiasing and in d3's usual styles: one to six colors, opaque and translucent dots, dots outlined in a
 darker shade or in white, rings, small and large markers, legends and text, gridlines, number formats (thousands
 separators, decimals, SI suffixes, "e" notation, the minus sign U+2212), log scales, turned labels, and fitted
-lines, bands, error bars, box plots, jittered strips and a beeswarm.
+lines, bands, error bars, box plots, jittered strips and beeswarms, some with box plots drawn over them.
 Run with `npm run bench -- --set bench-d3` (the dots, placed through the detected ticks and scored by color group or
 by lane) and `npm run bench:labels -- --set bench-d3` (the axes and their labels).
 
@@ -63,4 +63,8 @@ difference in px, or why the detected ticks can't place the truth. `make.html` o
 | `strip-jitter` | 160 | 1x | four lanes of jittered dots at alpha 0.6 |
 | `beeswarm` | 210 | 2x | three lanes in a beeswarm, a color each, no domain lines |
 | `box-dots` | 90 | 1x | box plots under jittered dots in three lanes |
+| `swarm-box-oscc` | 700 | 2x | after bench-local's beeswarm-boxplot, clean: gray and red swarms of touching dots, r 3, open black box plots over them with a 5 px median and dashed whiskers with solid caps, outliers outlined in black |
+| `swarm-box-four` | 330 | 1x | four swarms (category10), r 3.5, box plots over them with a 3 px median and solid whiskers with caps, outliers plain |
+| `swarm-box-dashed` | 460 | 2x | three swarms (Tableau10) of small touching dots, r 2.5, heavy 2 px boxes, a 7 px median, dotted whiskers without caps, outliers outlined 1.5 px in black, no domain lines |
+| `swarm-box-pair` | 160 | 1x | two swarms of dots r 4 overlapping by 1 px, box plots with a 4 px median and long-dashed whiskers with caps, outliers outlined in black |
 | `quadrants` | 180 | 1x | negative values, dashed lines through zero across the dots |

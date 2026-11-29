@@ -805,6 +805,123 @@ add('box-dots', name => {
     return fig;
 });
 
+// Lanes of beeswarms with box plots drawn over them in black, as R's beeswarm and boxplot(add = TRUE) make them: raw
+// {y, group} per lane (data units), the lanes' names, the dots' radius r and gap (CSS px, negative to overlap), and
+// the box style: half (CSS px, half a box's width), width (its lines'), median (the median line's width), dash (the
+// whiskers' dash, [] for solid), cap (CSS px, half a whisker cap's width, 0 for none). The dots beyond the whiskers
+// are drawn in their lane's color with outlier's stroke (a color, or none), the rest plain.
+function swarmBoxes(fig, raw, names, { r, gap, colors, outlier, box }) {
+    const { ctx } = fig;
+    const inside = [];
+    const outside = [];
+    const stats = [];
+    for (const [i, g] of names.entries()) {
+        const lane = raw.filter(d => d.group === g).map(d => ({ ...d, x: i + 1, y: round(d.y) }));
+        const ys = lane.map(d => d.y).sort(d3.ascending);
+        const [q1, med, q3] = [0.25, 0.5, 0.75].map(p => d3.quantile(ys, p));
+        const lo = d3.min(ys.filter(v => v >= q1 - 1.5 * (q3 - q1)));
+        const hi = d3.max(ys.filter(v => v <= q3 + 1.5 * (q3 - q1)));
+        stats.push({ cx: fig.x(i + 1), q1, med, q3, lo, hi });
+        const dx = swarm(lane.map(d => fig.y(d.y)), r, gap);
+        lane.forEach((d, k) => (d.y < lo || d.y > hi ? outside : inside).push({ ...d, dx: dx[k] }));
+    }
+    const color = groupColor(colors, names);
+    dots(fig, inside, { r, color });
+    dots(fig, outside, outlier ? { r, color, stroke: outlier.stroke, strokeWidth: outlier.width } : { r, color });
+    ctx.strokeStyle = '#000';
+    for (const { cx, q1, med, q3, lo, hi } of stats) {
+        ctx.lineWidth = box.width;
+        ctx.setLineDash(box.dash);
+        ctx.beginPath();
+        ctx.moveTo(cx, fig.y(q3));
+        ctx.lineTo(cx, fig.y(hi));
+        ctx.moveTo(cx, fig.y(q1));
+        ctx.lineTo(cx, fig.y(lo));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (box.cap) {
+            ctx.beginPath();
+            for (const v of [lo, hi]) {
+                ctx.moveTo(cx - box.cap, fig.y(v));
+                ctx.lineTo(cx + box.cap, fig.y(v));
+            }
+            ctx.stroke();
+        }
+        ctx.strokeRect(cx - box.half, fig.y(q3), 2 * box.half, fig.y(q1) - fig.y(q3));
+        ctx.lineWidth = box.median;
+        ctx.beginPath();
+        ctx.moveTo(cx - box.half, fig.y(med));
+        ctx.lineTo(cx + box.half, fig.y(med));
+        ctx.stroke();
+    }
+}
+
+// a sample with heavier tails than the normal's, so that box plots have outliers
+const heavy = (rng, mean, sd, share = 0.08, k = 2.5) => mean + sd * rng.normal() * (rng.uniform() < share ? k : 1);
+
+add('swarm-box-oscc', name => {
+    // after bench-local's beeswarm-boxplot: gray and red, a thick median, dashed whiskers with solid caps, outliers
+    // outlined in black
+    const rng = rngFor(name);
+    const names = ['Normal', 'Tumor'];
+    const raw = [
+        ...d3.range(290).map(() => ({ y: heavy(rng, 2.4, 0.9, 0.04, 1.6), group: names[0] })),
+        ...d3.range(410).map(() => ({ y: heavy(rng, 4.15, 0.65, 0.1, 1.8), group: names[1] })),
+    ];
+    const fig = figure({ name, dpr: 2, width: 440, height: 760, x: { type: 'lanes', names }, y: { domain: extent(raw, 'y') } });
+    axes(fig);
+    swarmBoxes(fig, raw, names, {
+        r: 3, gap: 0.5, colors: ['#a0a0a0', '#ff0000'], outlier: { stroke: '#000', width: 1 },
+        box: { half: 34, width: 1.5, median: 5, dash: [4, 3], cap: 12 },
+    });
+    return fig;
+});
+
+add('swarm-box-four', name => {
+    // four lanes, thin solid whiskers with caps, a medium median, outliers plain
+    const rng = rngFor(name);
+    const names = ['North', 'East', 'South', 'West'];
+    const raw = names.flatMap((g, i) => d3.range([70, 110, 60, 90][i]).map(() => ({ y: heavy(rng, 30 + 5 * i, 6 + i), group: g })));
+    const fig = figure({ name, x: { type: 'lanes', names }, y: { domain: extent(raw, 'y') } });
+    axes(fig);
+    swarmBoxes(fig, raw, names, {
+        r: 3.5, gap: 0.5, colors: CAT, outlier: null,
+        box: { half: 26, width: 1, median: 3, dash: [], cap: 10 },
+    });
+    return fig;
+});
+
+add('swarm-box-dashed', name => {
+    // three lanes of small touching dots, heavy box lines, a very thick median, dotted whiskers without caps,
+    // outliers outlined in black
+    const rng = rngFor(name);
+    const names = ['Wild type', 'Het', 'Knockout'];
+    const raw = names.flatMap((g, i) => d3.range([150, 180, 130][i]).map(() => ({ y: heavy(rng, 100 - 12 * i, 14, 0.1), group: g })));
+    const fig = figure({ name, dpr: 2, height: 480, x: { type: 'lanes', names }, y: { domain: extent(raw, 'y') } });
+    axes(fig, { domain: false });
+    swarmBoxes(fig, raw, names, {
+        r: 2.5, gap: 0, colors: TAB, outlier: { stroke: '#000', width: 1.5 },
+        box: { half: 30, width: 2, median: 7, dash: [2, 2], cap: 0 },
+    });
+    return fig;
+});
+
+add('swarm-box-pair', name => {
+    // two lanes of large dots overlapping a little, long dashes with caps, outliers outlined in black
+    const rng = rngFor(name);
+    const names = ['Before', 'After'];
+    const raw = names.flatMap((g, i) => d3.range(80).map(() => ({ y: heavy(rng, 0.5 + 0.3 * i, 0.12, 0.15), group: g })));
+    const [y0, y1] = extent(raw, 'y');
+    const pad = 0.05 * (y1 - y0); // keeps the lowest outlier off the x axis
+    const fig = figure({ name, x: { type: 'lanes', names }, y: { domain: [y0 - pad, y1 + pad] } });
+    axes(fig);
+    swarmBoxes(fig, raw, names, {
+        r: 4, gap: -1, colors: ['#7b3294', '#1b9e77'], outlier: { stroke: '#000', width: 1 },
+        box: { half: 40, width: 1, median: 4, dash: [6, 4], cap: 16 },
+    });
+    return fig;
+});
+
 add('quadrants', name => {
     const rng = rngFor(name);
     const data = d3.range(180).map(() => {
