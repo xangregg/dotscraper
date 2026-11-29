@@ -22,8 +22,11 @@ work is completed, and record measured results there (what was tried, the number
   `{ width, height, data }` with `data` a `Uint8ClampedArray` of RGBA, the shape of `ImageData`.
 - Bare imports, if any are ever approved, are allowed only in `src/ui/`, resolved by the import map in
   `index.html` (jsDelivr ESM URLs, pinned versions).
-- Long-running work runs in module Web Workers so the page stays responsive: the fit in `src/fit-worker.js`, the
-  scan for dot families (and re-measuring them) in `src/scan-worker.js`. The workers only wrap `src/core/` functions.
+- Long-running work runs in module Web Workers so the page stays responsive: the fit in `src/fit-worker.js`, one
+  worker per family, several at once; the scan for dot families (and re-measuring them) in `src/scan-worker.js`,
+  with a scan's passes (exact, noisy, plain: extract.js scanPass, scanChoice) at once in three workers when noisy
+  matching is tried. The workers only wrap `src/core/` functions, so the bench's sequential `scanFamilies` and the
+  app make the same choice.
 - Do not add Claude attribution to commit messages.
 
 ## Layout (see PLAN.md §7 for what's planned)
@@ -49,8 +52,8 @@ src/core/               pure algorithms: image.js (hash, pixel access, color tes
 src/ui/                 main.js (state, panel), view.js (canvas zoom/pan/click, dot and axis marks), overlays.js,
                         axes-panel.js (tick values, read from the labels or typed, ticks added or removed by hand, scales, data coordinates), input.js,
                         tour.js (the About steps numbered on the page: with labels on load, as numbers beside About)
-src/fit-worker.js       module worker running fitDots, posting progress
-src/scan-worker.js      module Web Worker running the scan for dot families (extract.js scanFamilies), posting progress
+src/fit-worker.js       module worker running fitDots for a family, posting progress (main.js runFit runs several)
+src/scan-worker.js      module Web Worker running the scan for dot families (extract.js scanFamilies), or one pass of it, posting progress
 bench-local/            test images, index.json, ground truth in truth/<name>.json (px) or <name>.csv (data
                         cells, ticks in the header): LOCAL ONLY, git ignores all
                         but the README (third-party figures, not cleared for redistribution). Never commit them,

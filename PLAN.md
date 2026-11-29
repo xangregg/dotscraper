@@ -6019,3 +6019,32 @@ scanned below 20 px and around a 722 px piece (723 radii with the old step).
 - *The fit's compass search* (`tryMove` → `move`: dense 16.4 of 19.7 s, pathogen 16.9 of 20.6 s) rebuilds the dot's
   coverage stamp at each trial; on dense, 93% of the stamps are at a radius and subpixel offset already computed
   (`makeRecord` 4.3 s). The rings model (pathogen) wasn't counted.
+
+#### The scan's passes and the families' fits in parallel workers (2026-11-29)
+
+Two of the timing entry's items, done in the app; the bench and the tests still run the scan in turn
+(`scanFamilies`), and fit their families in turn, so their numbers are unchanged (all 253 rows the same).
+
+- **Scan passes**: `scanFamilies` is now a pass (`scanPass`: 'first', 'noisy' with the chroma restored, 'plain' as
+  decoded) and a choice (`scanChoice`: which pass stands, or null while one it needs is missing), the same
+  decisions as before. When the app tries noisy matching (an image with JPEG noise, on loading), `runPasses` runs the
+  three passes at once, each in a scan worker of its own (op 'pass'), and picks with `scanChoice` as each finishes:
+  once the first two show the noisy pass losing, the plain one is stopped. The bar is the passes' average, labeled
+  by the one least done. The three workers end with the scan, and a new image or rescan ends them all.
+  beeswarm-boxplot in the app: 35.9 s (37.1 in headless Chrome), noisy matching on, the same two families at r 9.0;
+  its three passes in turn in Node took 79.4 s (reward 45.3 → 23.0 s as processes). Test: `scanChoice` waits for
+  the passes it needs, and keeps the image as decoded only when its families hold more of the ink.
+- **Family fits**: `runFit` starts a fit worker per family, as many at once as `navigator.hardwareConcurrency` less
+  FIT_WORKERS_SPARE (1), the rest as those finish. The status names the family least done ("Family 6 (3 of 6
+  done): round 2, …"); the bar sums the families' stages; Stop keeps the finished families and what the running
+  ones had reached, in the families' order, as the finished fit does. In the app: song-cents 324 dots in 8.3 s (six
+  families; 18.6 s in turn in Node), beeswarm-boxplot 662 in 15.2 s (24.3 s), the same counts as each family's fit
+  alone.
+- Checked in the app: a new image chosen during a parallel scan ends its workers, and the new image's families come
+  (no stale result); Stop mid-fit kept 319 dots from three finished and three running families.
+- Seen once, while the tests and the bench loaded the machine: a module request reset by the local Python server
+  (ERR_CONNECTION_RESET on shades.js), as three workers loaded their modules at once with a cold cache; the scan then
+  failed to start. Two retries loaded cleanly. Not on GitHub Pages; if it recurs, start the other workers once the
+  first has loaded its modules.
+- Still to do: the other families' masks are built on the main thread when a fit starts (`fitInputFor`: wages2025
+  8.2 s, protrusion1 7.5 s); building them in the fit workers would end that freeze.

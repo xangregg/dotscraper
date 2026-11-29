@@ -19,7 +19,7 @@ import { refitNear, flagClose, MAX_ROUNDS } from '../core/fit.js';
 import { createOutlineModel } from '../core/outline.js';
 import { detectAxes, plotBounds } from '../core/axes.js';
 import { readTickLabels } from '../core/labels.js';
-import { excludedBoxes, familyClips, maskOptions, fitInput, dotFills } from '../core/extract.js';
+import { excludedBoxes, familyClips, maskOptions, fitInput, dotFills, scanChoice } from '../core/extract.js';
 import { pageStroke } from '../core/stroke.js';
 import { axisScale, toAxisData, axisResolution, formatData, loadEntries, saveEntries, renderAxis, tickStatus, axisInEffect, readingInEffect, addTick } from './axes-panel.js';
 import { decodeImage, listTestImages, loadTestImage, wireImageInput } from './input.js';
@@ -67,6 +67,7 @@ const PROGRESS_ROUNDS_END = 0.85;
 const PROGRESS_RADIUS = 0.95;
 const OPEN_KEY = 'dotscraper:open:'; // localStorage prefix for each panel section's open state
 const STATUS_TICK = 250; // ms between updates of the elapsed time while a fit runs
+const FIT_WORKERS_SPARE = 1; // cores left to the page when the families' fits run at once (runFit)
 
 const JPEG_NAME = /\.jpe?g$/i;
 
@@ -462,49 +463,125 @@ function workerFailure(e) {
 
 // The scan worker (src/scan-worker.js) runs one request at a time; a new request terminates the one running, whose
 // promise then resolves null (a newer image or rescan overtook it). Terminating is the only way to stop a worker
-// mid-computation, and a fresh one starts in milliseconds.
+// mid-computation, and a fresh one starts in milliseconds. A scan that tries noisy color matching runs its passes at
+// once (runPasses), in three workers of its own (passWorkers), which end with it.
 let scanWorker = null;
+let passWorkers = [];
 let scanPending = null; // resolve of the running request
+
+const newScanWorker = () => new Worker(new URL('../scan-worker.js', import.meta.url), { type: 'module' });
+
+// Stop the running request, if any: its promise resolves null.
+function overtakeScan() {
+    if (!scanPending)
+        return;
+    scanWorker?.terminate();
+    scanWorker = null;
+    endPassWorkers();
+    scanPending(null);
+    scanPending = null;
+}
+
+function endPassWorkers() {
+    for (const w of passWorkers)
+        w.terminate();
+    passWorkers = [];
+}
+
+// The scan's request begun: Find dots and the edits wait for it until finishScan.
+function beginScan(title, resolve) {
+    state.scanning = true;
+    renderFitControls();
+    showProgress(title, '', 0);
+    scanPending = resolve;
+}
+
+function finishScan() {
+    scanPending = null;
+    endPassWorkers();
+    state.scanning = false;
+    renderFitControls();
+}
 
 /**
  * Run op in the scan worker, showing its progress under `title`. Resolves to its result, or null if overtaken.
  */
 function runScan(op, args, title) {
-    if (scanPending) {
-        scanWorker.terminate();
-        scanWorker = null;
-        scanPending(null);
-        scanPending = null;
-    }
-    scanWorker ??= new Worker(new URL('../scan-worker.js', import.meta.url), { type: 'module' });
-    const worker = scanWorker;
-    state.scanning = true;
-    renderFitControls();
-    showProgress(title, '', 0);
+    overtakeScan();
     return new Promise((resolve, reject) => {
-        const done = () => {
-            scanPending = null;
-            state.scanning = false;
-            renderFitControls();
-        };
-        scanPending = resolve;
+        beginScan(title, resolve);
+        scanWorker ??= newScanWorker();
+        const worker = scanWorker;
         worker.onmessage = e => {
             const m = e.data;
             if (m.type === 'progress') {
                 showProgress(title, m.label, m.fraction);
                 return;
             }
-            done();
+            finishScan();
             if (m.type === 'error')
                 reject(new Error(m.message));
             else
                 resolve(m.result);
         };
         worker.onerror = e => {
-            done();
+            finishScan();
             reject(new Error(workerFailure(e)));
         };
         worker.postMessage({ op, ...args });
+    });
+}
+
+/**
+ * The scan with noisy color matching tried (extract.js scanFamilies), its three passes run at once in three
+ * workers, and the one that stands picked by scanChoice as scanFamilies picks it: as soon as the first two show
+ * the noisy pass losing, the plain one is stopped. Resolves to scanFamilies' result without the image as analyzed,
+ * or null if overtaken. The progress shown is the passes' average, labeled by the one least done.
+ */
+function runPasses({ image, bounds }, title) {
+    overtakeScan();
+    return new Promise((resolve, reject) => {
+        beginScan(title, resolve);
+        const workers = { first: newScanWorker(), noisy: newScanWorker(), plain: newScanWorker() };
+        passWorkers = Object.values(workers);
+        const results = {};
+        const shown = { first: { label: '', fraction: 0 }, noisy: { label: '', fraction: 0 }, plain: { label: '', fraction: 0 } };
+        const show = () => {
+            const left = Object.keys(shown).filter(w => !results[w]);
+            const least = left.reduce((a, b) => (shown[b].fraction < shown[a].fraction ? b : a), left[0]);
+            const mean = Object.values(shown).reduce((t, p) => t + p.fraction, 0) / 3;
+            showProgress(title, shown[least].label, mean);
+        };
+        for (const [which, worker] of Object.entries(workers)) {
+            worker.onmessage = e => {
+                const m = e.data;
+                if (m.type === 'progress') {
+                    shown[which] = m;
+                    show();
+                    return;
+                }
+                if (m.type === 'error') {
+                    finishScan();
+                    reject(new Error(m.message));
+                    return;
+                }
+                results[which] = m.result;
+                shown[which] = { label: '', fraction: 1 };
+                const choice = scanChoice(results.first, results.noisy, results.plain);
+                if (!choice) {
+                    show();
+                    return;
+                }
+                finishScan();
+                const { pass, ...outcome } = choice;
+                resolve({ prepared: results[pass], ...outcome });
+            };
+            worker.onerror = e => {
+                finishScan();
+                reject(new Error(workerFailure(e)));
+            };
+            worker.postMessage({ op: 'pass', image, which, jpeg: false, bounds });
+        }
     });
 }
 
@@ -629,7 +706,10 @@ async function analyze({ auto = false } = {}) {
     // JPEG when that finds more families, or as many with more of their overlaps showing (extract.js scanFamilies says
     // why). Only on loading: the box is the user's after.
     const tryNoisy = auto && !state.jpeg && state.noise.likely;
-    const scan = await runScan('scan', { image: state.image, jpeg: state.jpeg, tryNoisy, bounds: plotBounds(state.axes) }, `Scanning ${state.name} for dot colors and sizes…`);
+    const title = `Scanning ${state.name} for dot colors and sizes…`;
+    const bounds = plotBounds(state.axes);
+    const scan = tryNoisy ? await runPasses({ image: state.image, bounds }, title)
+        : await runScan('scan', { image: state.image, jpeg: state.jpeg, tryNoisy: false, bounds }, title);
     if (!scan)
         return false;
     const { prepared } = scan;
@@ -1241,7 +1321,11 @@ function stageProgress(p) {
     return PROGRESS_CANDIDATES + (PROGRESS_ROUNDS_END - PROGRESS_CANDIDATES) * Math.min(1, p.round / MAX_ROUNDS);
 }
 
-// Fit every checked family, one after another in the worker.
+// Fit every checked family, each in a worker of its own (src/fit-worker.js), as many at once as the machine has
+// cores to spare (FIT_WORKERS_SPARE), the rest as those finish. Each fit uses only its own family's input, so the
+// dots are those of fitting the families one after another; the time is the slowest family's (song-cents' six
+// families: 18.6 s in turn, 8.7 s at once). Each worker gets its own copy of the image: the page can't share memory
+// with them (SharedArrayBuffer needs headers GitHub Pages doesn't send).
 function runFit() {
     stopFit(false);
     setMode(null);
@@ -1255,54 +1339,56 @@ function runFit() {
         return;
     if (state.fit)
         pushUndo();
+    const opts = { fewerDoubles: $('fewer-doubles').checked };
     const done = [];
-    let last = null;
+    const running = new Map(); // family → { worker, p: its latest progress }
+    const queue = [...inputs];
+    const slots = Math.max(1, (navigator.hardwareConcurrency || 2) - FIT_WORKERS_SPARE);
     state.fit = null;
-    state.worker = new Worker(new URL('../fit-worker.js', import.meta.url), { type: 'module' });
     const radiusOf = k => inputs.find(i => i.family === k).input.style.radius;
-    // the status names the latest stage and ticks the elapsed time between messages (a first stage can take
-    // seconds); the bar is indeterminate until the fit reports
-    let shown = { family: inputs[0].family, p: { stage: 'starting', round: 0, dots: [] } };
+    // (the running fits stay listed: a stopped fit keeps what they had reached, stopFit asking after this)
+    const endAll = () => {
+        for (const { worker } of running.values())
+            worker.terminate();
+        queue.length = 0;
+        state.worker = null;
+        clearInterval(state.tick);
+    };
+    // in the families' order, as one worker fitting them in turn gave them
+    const inOrder = fits => fits.sort((a, b) => inputs.findIndex(i => i.family === a.family) - inputs.findIndex(i => i.family === b.family));
+    // the running fits as one: what stopFit and the controls see; a message that arrives after they end is ignored
+    const pool = { terminate: endAll };
+    state.worker = pool;
+    // the status names the stage of the running family least done and ticks the elapsed time between messages (a
+    // first stage can take seconds); the bar is indeterminate until a fit reports
     const showProgress = () => {
-        const { family, p } = shown;
-        const i = inputs.findIndex(q => q.family === family);
-        if (p.stage === 'starting')
+        if (!running.size)
+            return;
+        const ps = [...running.entries()].map(([family, r]) => ({ family, p: r.p }));
+        const least = ps.reduce((a, b) => (stageProgress(b.p) < stageProgress(a.p) ? b : a));
+        if (!done.length && ps.every(({ p }) => p.stage === 'starting'))
             $('fit-progress').removeAttribute('value');
         else
-            $('fit-progress').value = (i + stageProgress(p)) / inputs.length;
+            $('fit-progress').value = (done.length + ps.reduce((t, { p }) => t + stageProgress(p), 0)) / inputs.length;
         const secs = ((performance.now() - state.fitStart) / 1000).toFixed(1);
-        const which = inputs.length > 1 ? `${familyName(family)} (${i + 1} of ${inputs.length}): ` : '';
+        const which = inputs.length > 1 ? `${familyName(least.family)} (${done.length} of ${inputs.length} done): ` : '';
+        const p = least.p;
         const stage = p.stage === 'starting' ? 'finding candidates' : p.stage === 'candidates' ? `${p.dots.length} candidates`
             : p.stage === 'radius' ? `radius refit, ${p.dots.length} dots` : `round ${p.round}, ${p.dots.length} dots`;
         setStatus(`${which}${stage}, ${secs} s`, 'running');
     };
-    const progress = (family, p) => {
-        shown = { family, p };
-        showProgress();
+    const showMarks = () => refreshMarks([
+        ...done.flatMap(f => f.dots.map(d => ({ ...d, r: f.radius }))),
+        ...[...running.entries()].flatMap(([family, r]) => r.p.dots.map(d => ({ ...d, r: radiusOf(family) }))),
+    ]);
+    const fail = message => {
+        endAll();
+        setStatus(`Find dots failed: ${message}`, 'error');
+        renderFitControls();
     };
-    state.tick = setInterval(showProgress, STATUS_TICK);
-    state.worker.onmessage = e => {
-        const msg = e.data;
-        if (msg.type === 'progress') {
-            last = msg;
-            const r = radiusOf(msg.family);
-            refreshMarks([...done.flatMap(f => f.dots.map(d => ({ ...d, r: f.radius }))), ...msg.progress.dots.map(d => ({ ...d, r }))]);
-            progress(msg.family, msg.progress);
-            return;
-        }
-        if (msg.type === 'family') {
-            done.push({ ...msg.result, family: msg.family });
-            last = null;
-            return;
-        }
-        state.worker.terminate();
-        state.worker = null;
-        clearInterval(state.tick);
-        if (msg.type === 'error') {
-            setStatus(`Find dots failed: ${msg.message}`, 'error');
-            renderFitControls();
-            return;
-        }
+    const finish = () => {
+        endAll();
+        inOrder(done);
         const ms = performance.now() - state.fitStart;
         setFits(done, { ms });
         const n = state.fit.dots.length;
@@ -1310,20 +1396,54 @@ function runFit() {
         setStatus(`Found ${n} dots${flagged ? `, ${flagged} flagged` : ''} in ${(ms / 1000).toFixed(1)} s`, 'done');
         fitChanged();
     };
-    state.worker.onerror = e => {
-        clearInterval(state.tick);
-        setStatus(`Find dots failed: ${workerFailure(e)}`, 'error');
-        state.worker = null;
-        renderFitControls();
+    const start = ({ family, input }) => {
+        const worker = new Worker(new URL('../fit-worker.js', import.meta.url), { type: 'module' });
+        running.set(family, { worker, p: { stage: 'starting', round: 0, dots: [] } });
+        worker.onmessage = e => {
+            if (state.worker !== pool)
+                return;
+            const msg = e.data;
+            if (msg.type === 'progress') {
+                running.get(family).p = msg.progress;
+                showMarks();
+                showProgress();
+                return;
+            }
+            if (msg.type === 'family') {
+                done.push({ ...msg.result, family });
+                return;
+            }
+            if (msg.type === 'error') {
+                fail(msg.message);
+                return;
+            }
+            worker.terminate();
+            running.delete(family);
+            if (queue.length)
+                start(queue.shift());
+            if (!running.size)
+                finish();
+            else
+                showProgress();
+        };
+        worker.onerror = e => {
+            if (state.worker === pool)
+                fail(workerFailure(e));
+        };
+        worker.postMessage({ inputs: [{ family, input }], opts });
     };
-    // a stopped fit keeps the finished families and what the running one had reached
+    state.tick = setInterval(showProgress, STATUS_TICK);
+    // a stopped fit keeps the finished families and what the running ones had reached
     state.stopFit = () => {
         const partial = [...done];
-        if (last)
-            partial.push({ family: last.family, dots: last.progress.dots.map(d => ({ ...d, flags: [] })), radius: radiusOf(last.family), sigma: NaN });
-        return partial;
+        for (const [family, r] of running) {
+            if (r.p.stage !== 'starting')
+                partial.push({ family, dots: r.p.dots.map(d => ({ ...d, flags: [] })), radius: radiusOf(family), sigma: NaN });
+        }
+        return inOrder(partial);
     };
-    state.worker.postMessage({ inputs, opts: { fewerDoubles: $('fewer-doubles').checked } });
+    while (queue.length && running.size < slots)
+        start(queue.shift());
     renderFitControls();
     showProgress();
 }

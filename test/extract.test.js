@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readImage } from '../tools/png.mjs';
-import { scanFamilies, excludedBoxes, familyClips, maskOptions, fitInput, dotFills, extractAll } from '../src/core/extract.js';
+import { scanFamilies, scanPass, scanChoice, excludedBoxes, familyClips, maskOptions, fitInput, dotFills, extractAll } from '../src/core/extract.js';
 import { synthGraph, SYNTH_PRESETS } from '../src/core/synth.js';
 import { detectAxes, plotBounds, clipEdges } from '../src/core/axes.js';
 import { buildMask } from '../src/core/layers.js';
@@ -51,6 +51,32 @@ test('scanFamilies with tryNoisy: the scans run, each on a third of the progress
     assert.equal(seen.at(-1).fraction, 1);
     for (let i = 1; i < seen.length; i++)
         assert.ok(seen[i].fraction >= seen[i - 1].fraction - 1e-12, `progress goes forward (${seen[i - 1].fraction} then ${seen[i].fraction})`);
+});
+
+test('scanChoice: the pass that stands once the passes it needs are in, as scanFamilies picks it', () => {
+    // a white page with 20 black pixels of ink; a family holds the pixels where its D is 1 or more
+    const width = 10;
+    const height = 10;
+    const data = new Uint8ClampedArray(4 * width * height).fill(255);
+    for (let p = 0; p < 20; p++)
+        data.fill(0, 4 * p, 4 * p + 3);
+    const image = { width, height, data };
+    const holding = n => {
+        const D = new Float32Array(width * height);
+        D.fill(1, 0, n);
+        return { image, layers: null, estimates: [{ style: { radius: 5 }, D }] };
+    };
+    const none = { image, layers: null, estimates: [] };
+    assert.equal(scanChoice(none), null, 'the noisy pass is needed');
+    // the noisy pass finds no more families: the first stands, and the plain pass isn't needed
+    assert.deepEqual(scanChoice(holding(20), holding(20)), { pass: 'first', switched: false, restored: false });
+    // it finds more: the plain pass is needed, which stands when its families hold more of the ink
+    assert.equal(scanChoice(none, holding(10)), null);
+    assert.deepEqual(scanChoice(none, holding(10), holding(20)), { pass: 'plain', switched: true, restored: false, exact: 0, found: 1, explained: [0.5, 1] });
+    assert.equal(scanChoice(none, holding(10), holding(10)).pass, 'noisy');
+    // scanFamilies takes the same passes in turn
+    const scan = scanFamilies(sparse.image, { tryNoisy: true });
+    assert.equal(scan.prepared.estimates.length, scanPass(sparse.image, 'first').estimates.length);
 });
 
 test('maskOptions and fitInput: the axes\' bounds and clip edges with the boxes given; the estimate\'s style unless one is given', () => {

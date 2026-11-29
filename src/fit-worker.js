@@ -2,6 +2,7 @@
 // Messages in: { inputs: [{ family, input }], opts } (see fitDots), one per dot family, fitted in turn. Out:
 // { type: 'progress', family, progress } while fitting, { type: 'family', family, result } as each family finishes,
 // then { type: 'done' }, or { type: 'error', message }. Stopping is done by terminating the worker.
+// The page (main.js runFit) gives each worker one family and runs several at once.
 
 import { fitDots } from './core/fit.js';
 

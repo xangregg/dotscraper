@@ -140,27 +140,72 @@ export function scanFamilies(source, opts = {}) {
     // bar (the third is made only when the second wins)
     const share = tryNoisy ? 1 / 3 : 1;
     const work = jpeg ? restoreChroma(source) : source;
-    const prepared = insidePlot(estimateFamilies(work, { jpeg, bounds: opts.bounds, onProgress: (label, f) => report(label, share * f) }), opts.bounds);
+    const first = scanPass(work, 'first', { jpeg, bounds: opts.bounds, onProgress: (label, f) => report(label, share * f) });
     if (!tryNoisy)
-        return { work, prepared, switched: false, restored: jpeg };
-    const pass = (image, k) => insidePlot(estimateFamilies(image, {
-        jpeg: true,
-        bounds: opts.bounds,
-        onProgress: (label, f) => report(`Trying noisy color matching: ${label.charAt(0).toLowerCase()}${label.slice(1)}`, share * (k + f)),
-    }), opts.bounds);
-    const exact = fittable(prepared);
+        return { work, prepared: first, switched: false, restored: jpeg };
+    const pass = (image, which, k) => scanPass(image, which, { bounds: opts.bounds, onProgress: (label, f) => report(label, share * (k + f)) });
     const restored = restoreChroma(source);
-    const noisy = pass(restored, 1);
-    const found = fittable(noisy);
-    if (found < exact || (found === exact && layered(noisy) <= layered(prepared))) {
+    const noisy = pass(restored, 'noisy', 1);
+    let choice = scanChoice(first, noisy);
+    let plain = null;
+    if (choice) {
         report('Trying noisy color matching: done', 1);
-        return { work, prepared, switched: false, restored: false };
     }
+    else {
+        plain = pass(source, 'plain', 2);
+        choice = scanChoice(first, noisy, plain);
+    }
+    const { pass: which, ...outcome } = choice;
+    const images = { first: work, noisy: restored, plain: source };
+    return { work: images[which], prepared: { first, noisy, plain }[which], ...outcome };
+}
+
+/**
+ * One pass of the scan (scanFamilies): 'first' with the color matching asked for, 'noisy' (noisy matching on the
+ * image with its chroma restored) or 'plain' (noisy matching on the image as decoded). The app runs the passes of
+ * an image at once, each in a worker of its own, and scanChoice picks among them as scanFamilies does.
+ *
+ * @param {RgbaImage} image  the image the pass reads: for 'noisy', the chroma restored (jpeg.js restoreChroma)
+ * @param {'first'|'noisy'|'plain'} which
+ * @param {object} [opts]
+ * @param {boolean} [opts.jpeg]  for 'first': noisy color matching (the others always match noisily)
+ * @param {{left: number|null, right: number|null, top: number|null, bottom: number|null}} [opts.bounds]  px
+ * @param {(label: string, fraction: number) => void} [opts.onProgress]  the pass's own share done (0–1); the noisy
+ *   passes' labels begin "Trying noisy color matching: "
+ * @returns {{image: RgbaImage, layers: object|null, estimates: Estimate[]}}  estimateFamilies' result, without the
+ *   families beyond the plot (insidePlot)
+ */
+export function scanPass(image, which, opts = {}) {
+    const report = opts.onProgress ?? (() => {});
+    const jpeg = which === 'first' ? !!opts.jpeg : true;
+    const onProgress = which === 'first' ? report
+        : (label, f) => report(`Trying noisy color matching: ${label.charAt(0).toLowerCase()}${label.slice(1)}`, f);
+    return insidePlot(estimateFamilies(image, { jpeg, bounds: opts.bounds, onProgress }), opts.bounds);
+}
+
+/**
+ * Which pass of the scan stands, from those made so far (scanFamilies says how it is decided), or null while one it
+ * needs is missing: the noisy pass, and when that beats the first, the plain one.
+ *
+ * @param {ReturnType<typeof scanPass>} first
+ * @param {ReturnType<typeof scanPass>|null} [noisy]
+ * @param {ReturnType<typeof scanPass>|null} [plain]
+ * @returns {{pass: 'first'|'noisy'|'plain', switched: boolean, restored: boolean, exact?: number, found?: number,
+ *            explained?: number[]}|null}  as scanFamilies' result, with the pass in place of its images
+ */
+export function scanChoice(first, noisy = null, plain = null) {
+    if (!first || !noisy)
+        return null;
+    const exact = fittable(first);
+    const found = fittable(noisy);
+    if (found < exact || (found === exact && layered(noisy) <= layered(first)))
+        return { pass: 'first', switched: false, restored: false };
+    if (!plain)
+        return null;
     // the noisy scan as decoded, in its place if it finds as many families holding more of the ink
-    const plain = pass(source, 2);
     const explained = [inkExplained(noisy), fittable(plain) === found ? inkExplained(plain) : 0];
     const asDecoded = explained[1] >= explained[0] + EXPLAINED_MARGIN;
-    return { work: asDecoded ? source : restored, prepared: asDecoded ? plain : noisy, switched: true, restored: !asDecoded, exact, found, explained };
+    return { pass: asDecoded ? 'plain' : 'noisy', switched: true, restored: !asDecoded, exact, found, explained };
 }
 
 /**
