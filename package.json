@@ -19,6 +19,7 @@
     "results": "node tools/results.mjs"
   },
   "devDependencies": {
+    "d3": "7.9.0",
     "jpeg-js": "0.4.4",
     "pngjs": "7.0.0"
   }

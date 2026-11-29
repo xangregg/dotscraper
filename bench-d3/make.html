@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>bench-d3: d3 on canvas</title>
+    <link rel="icon" href="data:,">
+    <style>
+        body { font: 13px system-ui, sans-serif; margin: 16px; background: #f4f4f2; color: #111; }
+        figure { display: inline-block; margin: 0 12px 12px 0; vertical-align: top; }
+        figcaption { font-size: 12px; margin-bottom: 4px; }
+        canvas { border: 1px solid #ccc; }
+    </style>
+    <!-- d3 7.9.0, the exact dev dependency in package.json, served from node_modules by npm run serve -->
+    <script src="../node_modules/d3/dist/d3.min.js"></script>
+    <script type="module" src="make.js"></script>
+</head>
+<body>
+    <h1>bench-d3: scatterplots and dot plots drawn by d3 on canvas</h1>
+    <p id="status">drawing…</p>
+    <div id="figures"></div>
+</body>
+</html>
