@@ -1,6 +1,6 @@
 # bench-d3: scatterplots and dot plots drawn by d3 on a canvas
 
-Thirty figures drawn by d3 (7.9.0) on an HTML canvas for this project, to benchmark the finding of dots on another
+Thirty-one figures drawn by d3 (7.9.0) on an HTML canvas for this project, to benchmark the finding of dots on another
 renderer's antialiasing and in d3's usual styles: one to six colors, opaque and translucent dots, dots outlined in a
 darker shade or in white, rings, small and large markers, legends and text, gridlines, number formats (thousands
 separators, decimals, SI suffixes, "e" notation, the minus sign U+2212), log scales, turned labels, and fitted
@@ -39,6 +39,7 @@ difference in px, or why the detected ticks can't place the truth. `make.html` o
 | `alpha-heavy` | 800 | 1x | one color at alpha 0.25, two overlapping clusters |
 | `dense` | 2500 | 2x | small black dots at alpha 0.15, Plot's style |
 | `tiny` | 600 | 1x | opaque dark gray dots, r 1.5 |
+| `tiny2` | 600 | 1x | `tiny`'s points with dots of r 2.5 |
 | `large` | 60 | 1x | dots r 8 at alpha 0.7, Plot's style |
 | `groups3` | 150 | 1x | three colors (category10), a legend inside the plot |
 | `groups6` | 240 | 2x | six colors (Tableau10), a legend beside the plot |

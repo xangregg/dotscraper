@@ -461,6 +461,16 @@ add('tiny', name => {
     return fig;
 });
 
+// tiny's points (its seed) with dots of radius 2.5, to tell the size Dot Scraper stops finding them at
+add('tiny2', name => {
+    const rng = rngFor('tiny');
+    const data = cluster(rng, 600, 50, 50, 15, 15);
+    const fig = figure({ name, x: { domain: extent(data, 'x') }, y: { domain: extent(data, 'y') } });
+    axes(fig);
+    dots(fig, data, { r: 2.5, color: '#333' });
+    return fig;
+});
+
 add('large', name => {
     const rng = rngFor(name);
     const data = linearData(rng, 60, { sd: 12 });

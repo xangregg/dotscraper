@@ -70,7 +70,7 @@ bench-r2/               R's renderings, drawn by bench-r2/make.R, of the dots fi
                         a thousand or more, several colors (a group column in the CSV), outlined, with fitted lines,
                         loess curves, confidence bands and ellipses under or over them; a CSV of points and ticks each
 bench-d3/               d3's renderings on a canvas (make.html, make.js; node bench-d3/make.mjs draws them in headless Chrome
-                        and checks each CSV against the detected ticks): 30 scatterplots and dot plots in d3's styles,
+                        and checks each CSV against the detected ticks): 31 scatterplots and dot plots in d3's styles,
                         colors, alpha, outlines, number formats, log scales, lines, bands, error bars, box plots, lanes
 tools/check-page.mjs    headless-Chrome page check (copied from lafspline)
 tools/png.mjs           PNG read/write and JPEG read for tools and tests (pngjs, jpeg-js)
