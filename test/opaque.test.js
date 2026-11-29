@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRng } from '../src/core/rng.js';
 import { scanOf } from '../src/core/scan.js';
-import { measureOpaque, familyRings, colorClusters, isDotFamily, opaqueFamilies } from '../src/core/opaque.js';
+import { measureOpaque, familyRings, colorClusters, isDotFamily, opaqueFamilies, scanRadii } from '../src/core/opaque.js';
 import { estimateStyle, opaqueFamilyEstimate } from '../src/core/style.js';
 import { buildMask } from '../src/core/layers.js';
 import { fitDots } from '../src/core/fit.js';
@@ -1802,4 +1802,19 @@ test('regression: bench-d3 tiny, 600 dark gray dots of r 1.5, and no dots where 
     const px = truthPixelsByTicks(readTruthCsv(`${D3}tiny.csv`), detectAxes(image));
     const r = groupRow('tiny', px.dots, extractAll(image), 0);
     assert.ok(r.recall >= 0.99 && r.precision >= 0.99, `P ${r.precision} R ${r.recall} (${r.found} found)`);
+});
+
+test('regression: the radius scan steps by a share of the radius, 0.5 px below 20 px (autocor1: 723 radii from 542 to 903 px)', () => {
+    // below 20 px the radii are those of 0.5 px steps, exactly
+    const small = scanRadii(6.16 + 0.5, 1.6 * 6.16);
+    const half = [];
+    for (let r = 6.16 + 0.5; r <= 1.6 * 6.16; r += 0.5)
+        half.push(r);
+    assert.deepEqual(small, half);
+    // a pale panel's piece 722 px deep: a few dozen radii, none more than 2.5% apart
+    const large = scanRadii(0.75 * 722.3, 1.25 * 722.3);
+    assert.ok(large.length <= 25, `${large.length} radii`);
+    assert.ok(large.at(-1) > 1.2 * 722.3, `last ${large.at(-1)}`);
+    for (let i = 1; i < large.length; i++)
+        assert.ok(large[i] / large[i - 1] <= 1.025 + 1e-12, `step ${large[i - 1]} -> ${large[i]}`);
 });

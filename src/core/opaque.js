@@ -175,6 +175,11 @@ const DT_RADIUS_QUANTILE = 0.75;
 const DT_RADIUS_OFFSET = 0.5; // px
 // When that radius finds no family, Hough tries larger ones (measureOpaque): packed dots' peaks are short of r
 const RADIUS_SCAN_STEP = 0.5; // px
+// … or this share of the radius apart, where that is more: a pale panel or fill can be one piece hundreds of px deep,
+// and its scan, a full-image Hough transform per radius, took most of a scan (autocor1's (246, 236, 242): 723 radii
+// from 542 to 903 px, 48.7 s of 52; delta1 23 s, latency 14 s), every one of those colors rejected. Below 20 px the
+// radii are as they were.
+const RADIUS_SCAN_SHARE = 0.025; // × the radius
 const RADIUS_SCAN_MAX = 1.6; // × the distance transform's radius
 const RADIUS_SCAN_KEEP = 0.75; // of the most strong centers, at the largest radius that keeps them
 // A line in the dots' own color puts most distance-transform peaks on its ridge, at its half width (kite1: the cyan
@@ -506,7 +511,7 @@ export function shapeRadius(D, width, height) {
         return null;
     const centersAt = edgeCenters(D, width, height);
     const scan = [];
-    for (let r = r0; r <= RADIUS_SCAN_MAX * r0; r += RADIUS_SCAN_STEP)
+    for (const r of scanRadii(r0, RADIUS_SCAN_MAX * r0))
         scan.push({ r, n: centersAt(r) });
     const most = Math.max(...scan.map(t => t.n));
     if (most < DOT_MIN_STRONG)
@@ -514,6 +519,25 @@ export function shapeRadius(D, width, height) {
     const pick = scan.filter(t => t.n >= RADIUS_SCAN_KEEP * most).pop();
     const edge = boundaryBlur(D, width, height);
     return { radius: pick.r, blur: Math.sqrt(Math.max(0, edge.sigma ** 2 - 1 / 12)), centers: pick.n };
+}
+
+/**
+ * The radii a scan tries, from r0 up to r1: RADIUS_SCAN_STEP apart, or RADIUS_SCAN_SHARE of the radius where that is
+ * more (radiusStep). O(log(r1 / r0) / RADIUS_SCAN_SHARE) radii however large they are.
+ *
+ * @param {number} r0  px, the first
+ * @param {number} r1  px, none beyond it
+ * @returns {number[]}  px, increasing
+ */
+export function scanRadii(r0, r1) {
+    const radii = [];
+    for (let r = r0; r <= r1; r += radiusStep(r))
+        radii.push(r);
+    return radii;
+}
+
+function radiusStep(r) {
+    return Math.max(RADIUS_SCAN_STEP, RADIUS_SCAN_SHARE * r);
 }
 
 // Radii to try from the connected pieces of a family's pixels, each piece by its deepest point (distance to outside)
@@ -1429,7 +1453,7 @@ function dotCenters(scan, ground, cover, shape, fillRadius) {
     const onBackground = scan.backgrounds.some(P => colorDistance(P, B) <= INK_TOL);
     if (fromDistance && !stroke && !outline && onBackground && strong(centers) < DOT_MIN_STRONG) {
         const tried = [];
-        for (let r = radius + RADIUS_SCAN_STEP; r <= RADIUS_SCAN_MAX * radius; r += RADIUS_SCAN_STEP) {
+        for (const r of scanRadii(radius + radiusStep(radius), RADIUS_SCAN_MAX * radius)) {
             const cs = centersAt(r);
             tried.push({ r, cs, n: strong(cs) });
         }
@@ -1444,7 +1468,7 @@ function dotCenters(scan, ground, cover, shape, fillRadius) {
             const reached = RADIUS_SCAN_MAX * radius;
             for (const r1 of componentRadii(D, width, height)) {
                 const around = [];
-                for (let r = Math.max((1 - COMPONENT_SCAN) * r1, reached + RADIUS_SCAN_STEP); r <= (1 + COMPONENT_SCAN) * r1; r += RADIUS_SCAN_STEP) {
+                for (const r of scanRadii(Math.max((1 - COMPONENT_SCAN) * r1, reached + radiusStep(reached)), (1 + COMPONENT_SCAN) * r1)) {
                     const cs = centersAt(r);
                     around.push({ r, cs, n: strong(cs) });
                 }

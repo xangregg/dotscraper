@@ -5980,3 +5980,42 @@ refined, against dots at the same distance from the nearest found dot in three o
 
 The harness for this scored with the bench's own `groupRow` (pooled matching paired one mint truth with an orange dot
 and showed R 0.843).
+
+#### Timing: the scan's radius scans, and what could share work or run in workers (2026-11-29)
+
+Measured one image at a time unless said otherwise, on the slow images of the bench (scan, then each family's mask and
+fit). Within a fit, births are 40–60% and the radius refit 15–25%; in the scan, `measureOpaque` is most of it.
+
+**Fixed: radius scans of pale colors.** When the distance transform's radius finds no dots, `dotCenters` tries larger
+radii, and around each piece's depth (`componentRadii`, ± 25%), 0.5 px apart, each a full-image Hough transform
+(about 57 ms at 2118 × 1392). A pale panel or fill can be one piece hundreds of px deep: autocor1's (246, 236, 242)
+was scanned at 723 radii from 542 to 903 px (48.7 of its 52 s), delta1's (217, 217, 218) at about 940, latency's
+(237, 237, 236) at 395 and bread2's white and gray at 184. Every one of those colors was rejected. Over all 227
+bench images, scanned 6 at a time, Hough at radii above an eighth of the image's smaller side took 112 s of 1726 s,
+93 s of it in those four. The step is now 0.5 px or 2.5% of the radius, whichever is more (`scanRadii`,
+RADIUS_SCAN_SHARE), in `dotCenters`' two scans and `shapeRadius`': below 20 px the radii are exactly as before.
+Bench: all 253 rows unchanged (found, precision, recall, RMSE, radius). Scans alone, before → after, families and
+radii unchanged: autocor1 56.2 → 14.0 s, delta1 33.1 → 14.7, latency 16.9 → 5.3, bread2 39.3 → 24.6. Test: the radii
+scanned below 20 px and around a 722 px piece (723 radii with the old step).
+
+**Not done; measured, for later.**
+
+- *Scan passes in parallel workers* (exact, noisy and, needed only when the noisy wins, the plain one): wall time
+  in turn → at once as three processes, beeswarm-boxplot 79.4 → 39.8 s, reward 45.3 → 23.0 s. The same results; the
+  third pass is wasted work when the noisy one loses. Only images with JPEG noise run more than one pass.
+- *Family fits in parallel workers*: each `fitDots` uses only its own input. Wall time in turn → at once:
+  song-cents (6 families) 18.6 → 8.7 s, protrusion1 (4) 15.8 → 7.5, reward (2) 19.7 → 13.0, beeswarm-boxplot (2)
+  24.3 → 14.9. `runFit`'s progress bar and its stop with partial results assume one family at a time.
+- *Masks in the fit workers*: `fitInputFor` builds the other families' masks on the main thread when a fit starts
+  (wages2025 8.2 s, protrusion1 7.5 s of a frozen page).
+- No SharedArrayBuffer: it needs cross-origin isolation headers, which GitHub Pages can't send, so each worker gets
+  its own copy of the image (wages2025: 64 MB a worker).
+- *Shared results*: `opaqueGround` is called again with the same inputs on the same image across stages and passes
+  (reward 13 of 42 calls); a cache would save 0.7–3.3 s a slow image. `measureOpaque` never repeats exactly (the
+  passes' tolerances differ). score2's color-scale stage (29.6 s) searches a virtual image: nothing to share.
+- *Faster loops*: `distanceTransform` runs 286–587 times a slow scan at 60–80 ms each, mostly for dilations of a few
+  px (score2: 17.8 s of self time); computing it over the mask's bounding box and the radius gives the same result,
+  saving unmeasured. Hough's `blurPlane` without clamps inside the border: identical output, 52 → 37 ms.
+- *The fit's compass search* (`tryMove` → `move`: dense 16.4 of 19.7 s, pathogen 16.9 of 20.6 s) rebuilds the dot's
+  coverage stamp at each trial; on dense, 93% of the stamps are at a radius and subpixel offset already computed
+  (`makeRecord` 4.3 s). The rings model (pathogen) wasn't counted.
