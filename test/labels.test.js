@@ -1039,3 +1039,29 @@ test('regression: labels just short of the thresholds are read again, and stand 
     assert.deepEqual(t.y.read.map(r => r?.text), ['8×10^3', '6×10^3', '4×10^3', '2×10^3']);
     assert.deepEqual(t.y.scale?.values, [8000, 6000, 4000, 2000]);
 });
+
+const BENCH_D3 = new URL('../bench-d3/', import.meta.url).pathname;
+
+test('regression: d3\'s "5e+6" at 7 px digits is read in the second reading (bench-d3 sci)', () => {
+    // its e scores 0.704, under SIGN_MIN_SCORE (0.72): before, "5?+6" and no y scale
+    const sci = readImage(BENCH_D3 + 'sci.png');
+    const { y } = readTickLabels(sci, detectAxes(sci));
+    assert.deepEqual(y.read.map(r => r?.text), ['5e+6', '4e+6', '3e+6', '2e+6', '1e+6', '0e+0']);
+    assert.deepEqual(y.scale?.values, [5e6, 4e6, 3e6, 2e6, 1e6, 0]);
+});
+
+test('regression: x labels slanted 45° are read turned back, whole past their boxes (bench-d3 rotated)', () => {
+    // d3's labels turned −45°, ending at their ticks, 40 px tall: axes.js's boxes stop at y 390, before each "1,".
+    // Before, nothing read and no x scale
+    const rotated = readImage(BENCH_D3 + 'rotated.png');
+    const axes = detectAxes(rotated);
+    const { x } = readTickLabels(rotated, axes);
+    const values = [1.2e6, 1.3e6, 1.4e6, 1.5e6, 1.6e6, 1.7e6, 1.8e6, 1.9e6, 2e6];
+    assert.deepEqual(x.read.map(r => r?.text), values.map(v => v.toLocaleString('en-US')));
+    assert.deepEqual(x.scale?.values, values);
+    // the readings' boxes are the image's: from the label box's top right corner to below it, where the "1," is
+    x.read.forEach((r, i) => {
+        const b = axes.x.ticks[i].label;
+        assert.ok(Math.abs(r.box[2] - b[2]) <= 3 && Math.abs(r.box[1] - b[1]) <= 3 && r.box[3] >= b[3] + 5 && r.box[0] < b[0], `box ${r.box} for ${b}`);
+    });
+});

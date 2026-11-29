@@ -78,6 +78,8 @@ const DIGIT_MIN_SCORE = 0.7;
 // would have to land on the scale. (Letters reach 0.6.)
 const LOOSE_DIGIT_MIN_SCORE = 0.65;
 const LOOSE_RAISED_MIN_HEIGHT = 0.4;
+// … and SIGN_MIN_SCORE: bench-d3 sci's "5e+6", d3's 10 px sans with 7 px digits, has an e 6 px tall that scores 0.704
+const LOOSE_SIGN_MIN_SCORE = 0.65;
 // Scientific notation, "1e+05" as R writes it and "2 × 10³": its signs (e, E, +, ×, and the x typed for ×) are told
 // by templates as digits are, a glyph being the sign it is most like when that is at least SIGN_MIN_SCORE and more
 // than its likeness to any digit. "e", "+" and "×" are lower than digits, at most SIGN_MAX_HEIGHT × H and at least
@@ -116,6 +118,13 @@ const MINOR_MIN_MULTIPLES = 3;
 // … with the tolerance at most this many decades: 9 and 10 are 0.046 apart, and the wrong scales above miss a
 // multiple by 0.046 or more
 const MINOR_MAX_TOL = 0.02;
+// Slanted x labels (readSlanted), read when upright they fit no scale: turned back by this many degrees, the slant
+// that d3's examples (rotate(−45)), ggplot2's angle = 45 with hjust = 1, and Excel give, rising to the right to end at
+// the tick (none here falls to the right, so that isn't tried); sampled this many times finer than the image. On
+// bench-d3 rotated (d3's 10 px sans, 7 px digits) the least sure digit of a label scores 0.31–0.62 at 1× and its
+// commas are lost; at 2×, 0.85–0.89; at 3× as well, but most commas fall short of COMMA_MIN_UNDER and read "?"
+const SLANT_ANGLE = 45;
+const SLANT_SCALE = 2;
 
 /** @typedef {import('./image.js').RgbaImage} RgbaImage */
 
@@ -666,14 +675,14 @@ export function classifySign(grid, signs, templates = DIGIT_TEMPLATES) {
 }
 
 // The sign a glyph is, of those its height against the digits' H allows, or null when it is like none: "E" is as
-// tall as a digit, the others lower.
-function glyphSign(cover, g, H) {
+// tall as a digit, the others lower. loose: the second reading's LOOSE_SIGN_MIN_SCORE.
+function glyphSign(cover, g, H, loose) {
     const h = g.y1 - g.y0;
     const signs = (h >= DIGIT_MIN_HEIGHT * H ? 'E' : '') + (h <= SIGN_MAX_HEIGHT * H && h >= SIGN_MIN_HEIGHT * H ? 'e+×x' : '');
     if (!signs)
         return null;
     const s = classifySign(glyphGrid(cover, g), signs);
-    return s.score >= SIGN_MIN_SCORE ? s : null;
+    return s.score >= (loose ? LOOSE_SIGN_MIN_SCORE : SIGN_MIN_SCORE) ? s : null;
 }
 
 /**
@@ -681,7 +690,7 @@ function glyphSign(cover, g, H) {
  *
  * @param {Cover} cover
  * @param {{glyphs: Glyph[], height: number, top: number, loose?: boolean}} line  the glyphs, with their digits' height
- *   and top, px; loose: digits from LOOSE_DIGIT_MIN_SCORE
+ *   and top, px; loose: digits from LOOSE_DIGIT_MIN_SCORE, signs from LOOSE_SIGN_MIN_SCORE
  * @returns {{text: string, score: number}}  score: the least sure digit's or sign's correlation with its template
  */
 function lineText(cover, line) {
@@ -694,7 +703,7 @@ function lineText(cover, line) {
         }
         const g = line.glyphs[i];
         const d = kind === 'digit' ? classifyDigit(glyphGrid(cover, g)) : null;
-        const s = glyphSign(cover, g, line.height);
+        const s = glyphSign(cover, g, line.height, line.loose);
         if (s && (!d || s.score > d.score)) {
             text += s.sign;
             score = Math.min(score, s.score);
@@ -1076,7 +1085,14 @@ export function readTickLabels(image, axes) {
         if (turned.scale)
             y = turned;
     }
-    return { x: axes.x ? readAxisLabels(image, axes.backgrounds, axes.x, 'x') : null, y };
+    let x = axes.x ? readAxisLabels(image, axes.backgrounds, axes.x, 'x') : null;
+    // an x axis's labels slanted: read turned back, when upright they fit no scale
+    if (x && !x.scale) {
+        const slanted = readSlanted(image, axes.backgrounds, axes.x);
+        if (slanted?.scale)
+            x = slanted;
+    }
+    return { x, y };
 }
 
 /**
@@ -1102,5 +1118,73 @@ function readTurned(image, backgrounds, axis) {
     const line = axis.line && { ...axis.line, dir: 'h', from: height - axis.line.to, to: height - axis.line.from };
     const ticks = axis.ticks.map(t => ({ ...t, pos: height - t.pos, label: turn(t.label) }));
     const read = readAxisLabels(turned, backgrounds, { ...axis, line, ticks }, 'x').read.map(r => r && { ...r, box: back(r.box) });
+    return { read, scale: consistentValues(axis.ticks.map((t, i) => ({ pos: t.pos, value: read[i]?.value ?? null }))) };
+}
+
+/**
+ * An x axis's labels slanted, rising to the right to end at their ticks (SLANT_ANGLE): read on the band beyond the
+ * axis's labels' nearest edge, turned back by SLANT_ANGLE and sampled SLANT_SCALE times finer, where each
+ * label runs level on a line of its own. They are read as a y axis's are, each on the line through its tick's turned
+ * place, and the scale is checked on the ticks as they are. The band runs to the image's edge: a label's box from
+ * axes.js stops where its search did (bench-d3 rotated: "1,200,000" 40 px tall, its "1," past the box). The readings'
+ * boxes are turned back to boxes on the image. O(band pixels · SLANT_SCALE²).
+ *
+ * @param {RgbaImage} image
+ * @param {number[][]} backgrounds  0–255, the page's colors
+ * @param {import('./axes.js').Axis} axis  the x axis
+ * @returns {AxisReading|null}  null without a line or with fewer than SCALE_MIN_AGREE labels
+ */
+function readSlanted(image, backgrounds, axis) {
+    const labeled = axis.ticks.filter(t => t.label);
+    if (!axis.line || labeled.length < SCALE_MIN_AGREE)
+        return null;
+    const { width, height, data } = image;
+    const below = median(labeled.map(t => t.label[1] + t.label[3])) / 2 > axis.line.pos;
+    // (the band starts at the labels themselves: nothing of the axis line or its tick marks is turned with them)
+    const r0 = below ? Math.min(...labeled.map(t => t.label[1])) : 0;
+    const r1 = below ? height : Math.max(...labeled.map(t => t.label[3]));
+    const th = SLANT_ANGLE * Math.PI / 180;
+    const c = Math.cos(th);
+    const s = Math.sin(th);
+    const cx = width / 2;
+    const cy = (r0 + r1) / 2;
+    const W = Math.ceil((width * Math.abs(c) + (r1 - r0) * Math.abs(s)) * SLANT_SCALE);
+    const H = Math.ceil((width * Math.abs(s) + (r1 - r0) * Math.abs(c)) * SLANT_SCALE);
+    // a point of the image to the turned band, px, and back
+    const turn = (x, y) => [W / 2 + ((x - cx) * c - (y - cy) * s) * SLANT_SCALE, H / 2 + ((x - cx) * s + (y - cy) * c) * SLANT_SCALE];
+    const back = (u, v) => {
+        const du = (u - W / 2) / SLANT_SCALE;
+        const dv = (v - H / 2) / SLANT_SCALE;
+        return [cx + du * c + dv * s, cy - du * s + dv * c];
+    };
+    const page = backgrounds[0];
+    const turned = { width: W, height: H, data: new Uint8ClampedArray(W * H * 4) };
+    for (let v = 0; v < H; v++) {
+        for (let u = 0; u < W; u++) {
+            // bilinear, pixel centers at half pixels; beyond the band is page
+            const [sx, sy] = back(u + 0.5, v + 0.5).map(p => p - 0.5);
+            const x = Math.floor(sx);
+            const y = Math.floor(sy);
+            const fx = sx - x;
+            const fy = sy - y;
+            const o = 4 * (v * W + u);
+            for (let k = 0; k < 3; k++) {
+                const at = (i, j) => (i < 0 || i >= width || j < r0 || j >= r1 ? page[k] : data[4 * (j * width + i) + k]);
+                turned.data[o + k] = (at(x, y) * (1 - fx) + at(x + 1, y) * fx) * (1 - fy) + (at(x, y + 1) * (1 - fx) + at(x + 1, y + 1) * fx) * fy;
+            }
+            turned.data[o + 3] = 255;
+        }
+    }
+    // a box's four corners, turned (or turned back), to the box around them, inside the image it is on
+    const around = (b, f, w, h) => {
+        const corners = [f(b[0], b[1]), f(b[2], b[1]), f(b[0], b[3]), f(b[2], b[3])];
+        return [
+            Math.max(0, Math.floor(Math.min(...corners.map(p => p[0])))), Math.max(0, Math.floor(Math.min(...corners.map(p => p[1])))),
+            Math.min(w, Math.ceil(Math.max(...corners.map(p => p[0])))), Math.min(h, Math.ceil(Math.max(...corners.map(p => p[1])))),
+        ];
+    };
+    // each label's line passes through its tick's end of it: where the tick meets the band
+    const ticks = axis.ticks.map(t => ({ ...t, pos: turn(t.pos, below ? r0 : r1)[1], length: 0, label: t.label && around(t.label, turn, W, H) }));
+    const read = readAxisLabels(turned, backgrounds, { ...axis, dir: 'v', line: null, ticks }, 'y').read.map(r => r && { ...r, box: around(r.box, back, width, height) });
     return { read, scale: consistentValues(axis.ticks.map((t, i) => ({ pos: t.pos, value: read[i]?.value ?? null }))) };
 }
