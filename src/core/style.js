@@ -5,7 +5,7 @@
 
 import { distanceTransform } from './layers.js';
 import { nearColor, colorDistance, sub } from './image.js';
-import { LEVEL_SEPARATION, CLUSTER_TOL, BOX_COLOR_TOL, isThin, scanOf, solidRegion, straightShare } from './scan.js';
+import { LEVEL_SEPARATION, CLUSTER_TOL, BOX_COLOR_TOL, isThin, scanOf, solidRegion, straightShare, withoutPixels } from './scan.js';
 import { components, isolatedDots, measureRing, edgeBlur, boundaryBlur } from './shape.js';
 import { median } from './stats.js';
 import {
@@ -307,17 +307,12 @@ function nestedLevels(scan, c) {
     const { image } = scan;
     const others = [];
     let m = c;
-    let rest = scan.flat;
+    let rest = scan;
     for (let i = 0; i < NEST_MAX_RETRIES && m.translucent && !levelsNest(scan, m) && !c.band; i++) {
         const [L1, L2] = m.levels;
         others.push(L2.color);
-        const isOther = nearColor(image.data, L2.color, colorDistance(L1.color, L2.color) / 2);
-        rest = rest.slice();
-        for (let p = 0; p < rest.length; p++) {
-            if (isOther(p))
-                rest[p] = 0;
-        }
-        m = measureFamily({ ...scan, flat: rest }, c.seed);
+        rest = withoutPixels(rest, nearColor(image.data, L2.color, colorDistance(L1.color, L2.color) / 2));
+        m = measureFamily(rest, c.seed);
     }
     if (m.translucent && (m === c || firstLevelFills(scan, m)) && levelsNest(scan, m))
         return { family: m, others };
@@ -340,18 +335,11 @@ function withoutSolidBands(scan, measured, lone) {
 // the family is measured again without that level's pixels; it is a band if that gives lone dots and their radius
 // shows the level's color as a solid region. The band is then a region of its own (background.js).
 function withoutBand(scan, c) {
-    const { image, flat, tol } = scan;
+    const { image, tol } = scan;
     if (c.levels.length < 2 || lonelyDots(scan, c).length)
         return c;
     const L1 = c.levels[0].color;
-    const { data } = image;
-    const rest = flat.slice();
-    const isBand = nearColor(data, L1, tol.minLevelT);
-    for (let p = 0; p < rest.length; p++) {
-        if (isBand(p))
-            rest[p] = 0;
-    }
-    const alt = measureFamily({ ...scan, flat: rest }, c.levels[1].color);
+    const alt = measureFamily(withoutPixels(scan, nearColor(image.data, L1, tol.minLevelT)), c.levels[1].color);
     if (!alt.translucent || !alt.levels.length)
         return c;
     const lone = lonelyDots(scan, alt);
@@ -528,14 +516,7 @@ function beyondBox(scan, c) {
 
 // a family measured from seed with the pixels of one color (a box's or a band's, within `tol`) taken out of the flat mask
 function measureWithout(scan, seed, color, tol = BOX_COLOR_TOL) {
-    const { data } = scan.image;
-    const rest = scan.flat.slice();
-    const isBox = nearColor(data, color, tol);
-    for (let p = 0; p < rest.length; p++) {
-        if (isBox(p))
-            rest[p] = 0;
-    }
-    return measureFamily({ ...scan, flat: rest }, seed);
+    return measureFamily(withoutPixels(scan, nearColor(scan.image.data, color, tol)), seed);
 }
 
 // Removes, in place, translucent candidates whose every measured level is a stack of up to BLEND_DEPTH dots of two

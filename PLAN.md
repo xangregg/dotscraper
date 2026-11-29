@@ -5814,3 +5814,44 @@ x line starts at the y tick, every turned label is its own tick's and the plot i
 the decades labeled (fails without `tickRows` or without the inner end's allowance); latency has no y axis (fails
 without the test past the inner end). Boxdots1 fails without the covered-line condition, the economist-like scene
 without the thinness, prot-cath-chris (`layers.test.js`) without the band test.
+
+#### smooth's doubles: a level 2 seen in nearly flat pixels (2026-11-29)
+
+bench-d3 smooth draws 160 gray dots (#666, r 3, α 0.5) under a kernel smoother and its band; the scan read them as an
+opaque family of gray 181, so two coincident pairs, each with a third dot over it, counted once each (155 for 160).
+Not the family choice (`scanFamilies` never saw a translucent candidate, and the band played no part): the gray line
+had one level. Level 1 (178) had 461 flat pixels, level 2 (140) 1 and level 3 (121) none, of 39 and 20 pixels in
+all. A lens of two r 3 dots, or the crescent a third leaves of it, is a few pixels across and holds no flat 3×3, and
+the weak-level search wants `WEAK_LEVEL_MIN_PIXELS` (2) flat ones. With 1 accepted, as a throwaway check, the row went
+to 160 for 160, so the rest of the pipeline was fine.
+
+The rule (`levels.js findLevels`, `scan.js nearlyFlatMask`): when one level is found and the weak search over flat
+pixels fails, it is tried again over *nearly flat* pixels, those with at least 5 of their 8 neighbors exactly their
+color, with exact color matching only (the scan's `nearlyFlat`; null under JPEG tolerances). The level needs
+`NEARLY_FLAT_LEVEL_MIN_PIXELS` (6) of them, in 4-connected pieces no longer than `NEARLY_FLAT_MAX_EXTENT` (8 px).
+Smooth: 10 at 140, none from 100 to 177 but at the levels (single dots' rims never qualify); α 0.506, color 102.
+`withoutPixels` takes pixels out of both masks for the rules that measure a family without some color (nestedLevels,
+withoutBand, measureWithout), so a color set aside can't return through the nearly flat mask. What it took:
+- Pieces no longer than a lens: two 2 px lines of 140 across opaque gray 178 dots are nearly flat all along (1520 px)
+  and read as level 2 at α 0.5.
+- Exact equality, not within `FLAT_TOL`: with 3 units, nicest language's panel (241, 240, 233) took 50 pixels near
+  236, 236, 227 as its level 2, a "family" at α 0.72 that cost three of its families (the opaque-families test), and
+  protrusion3 measured without its box (within `BOX_COLOR_TOL`) found 7 rim pixels 3 units past it as a level 2, α
+  0.466, and 120 dots for 50.
+
+| image | before | after |
+|---|---|---|
+| bench-d3 smooth | opaque 181, 155 for 160, P 1.000, R 0.969 | translucent 102 at α 0.51, 160 for 160, P/R 1.000 |
+| bench-d3 box-dots | green opaque (72, 175, 144), 89 for 90, R 0.989 | green translucent (30, 157, 119), 90 for 90, P/R 1.000 |
+| sparse preset | RMSE 0.016 | 0.017 (seed 3 0.015 → 0.016: α 0.347 read from its one lens) |
+
+Smooth's fifth miss, at (525.9, 232.0) under the blue line over another dot, is found too. Full benchmark: no other
+row moved; summed time 3244.9 → 3241.3 s. Each moved row checked with the rule turned off (`nearlyFlat` null).
+The synthetic sparse seed 3 was a test of dots that never overlap; two of them, 16 px apart at r 10, do, in a lens
+3 px wide with 10 nearly flat pixels, and now give α 0.347 for 0.35. The test drops one of the two to keep its case.
+
+Tests: smooth is translucent, α within 0.05 of 0.5, color 102, two dots at each pair and 160 in all
+(`extract.test.js`); six pairs of r 3 dots 2.5 px apart are translucent at α 0.49 with no flat pixel at level 2, and
+one level without the nearly flat mask; two 2 px lines over opaque gray dots are no level 2 (fails without the length
+test) (`levels.test.js`); a 2 px line is nearly flat and not flat, and `withoutPixels` clears both masks
+(`scan.test.js`); sparse seed 3 without dot 6 is opaque, with it translucent at α 0.35 (`style.test.js`).

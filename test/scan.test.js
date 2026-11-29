@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backgroundColor, flatMask, scanOf, solidRegion, EXACT_TOLERANCES, JPEG_TOLERANCES } from '../src/core/scan.js';
+import { backgroundColor, flatMask, nearlyFlatMask, withoutPixels, scanOf, solidRegion, EXACT_TOLERANCES, JPEG_TOLERANCES } from '../src/core/scan.js';
 import { estimateStyle } from '../src/core/style.js';
 import { synthGraph, SYNTH_PRESETS } from '../src/core/synth.js';
 
@@ -76,3 +76,30 @@ test('estimateStyle with a scan made earlier gives the same estimate, and a scan
     assert.equal(scan.backgrounds, scan.pageBackgrounds);
 });
 
+
+test('nearlyFlatMask: a 2 px line is nearly flat and not flat; withoutPixels takes pixels out of both masks', () => {
+    const width = 20;
+    const height = 10;
+    const data = new Uint8ClampedArray(4 * width * height).fill(255);
+    for (let y = 4; y < 6; y++) {
+        for (let x = 2; x < 18; x++)
+            data.set([140, 140, 140], 4 * (y * width + x));
+    }
+    const image = { width, height, data };
+    const flat = flatMask(image);
+    const nearly = nearlyFlatMask(image);
+    assert.equal(flat[4 * width + 10], 0);
+    assert.equal(nearly[4 * width + 10], 1);
+    assert.equal(nearly[5 * width + 10], 1);
+    // the line's end has 3 of 8 neighbors in its color; the page beside it, 5
+    assert.equal(nearly[4 * width + 2], 0);
+    assert.equal(nearly[3 * width + 10], 1);
+    const scan = scanOf(image);
+    assert.deepEqual(scan.nearlyFlat, nearly);
+    assert.equal(scanOf(image, { jpeg: true }).nearlyFlat, null);
+    const rest = withoutPixels(scan, p => data[4 * p] === 140);
+    assert.equal(rest.nearlyFlat[4 * width + 10], 0);
+    assert.equal(rest.nearlyFlat[3 * width + 10], 1);
+    assert.equal(rest.flat.reduce((s, v) => s + v, 0), flat.reduce((s, v) => s + v, 0));
+    assert.equal(scan.nearlyFlat[4 * width + 10], 1, 'the scan itself unchanged');
+});

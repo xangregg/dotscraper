@@ -119,13 +119,22 @@ test('economist: red and blue families, red first, its trend line beyond its lev
 });
 
 test('regression: translucent dots that never overlap form an opaque family with a two-entry table and a radius', () => {
-    // sparse preset seed 3 has no overlapping dots: α can't be measured. Its table once repeated the level, so every
-    // dot read as 13 deep; then its color (5.9% of the image) was taken for a background and the family was lost.
-    const est = estimateStyle(synthGraph(SYNTH_PRESETS.sparse(3)).image);
+    // sparse preset seed 3 shows no level 2 in flat pixels: α can't be measured. Its table once repeated the level, so
+    // every dot read as 13 deep; then its color (5.9% of the image) was taken for a background and the family was
+    // lost. Its dots 6 and 21, 16 px apart at r 10, overlap in a lens 3 px wide whose 10 nearly flat pixels now give
+    // α (0.347 for 0.35: levels.js NEARLY_FLAT_LEVEL_MIN_PIXELS); without dot 6 the rest overlap in slivers too thin
+    // for that.
+    const spec = SYNTH_PRESETS.sparse(3);
+    const family = spec.families[0];
+    const est = estimateStyle(synthGraph({ ...spec, families: [{ ...family, points: family.points.filter((_, i) => i !== 6) }] }).image);
     assert.equal(est.familyMeasure.kind, 'opaque');
     assert.equal(est.style.measuredLevels, 1);
     assert.equal(est.style.levels.length, 2);
     near(est.style.radius, 10, 0.05, 'radius');
+    // and with dot 6, α from the lens
+    const lens = estimateStyle(synthGraph(spec).image);
+    assert.equal(lens.familyMeasure.kind, 'translucent');
+    near(lens.style.alpha, 0.35, 0.01, 'α');
 });
 
 test('regression: sparse translucent dots with one coincident pair are translucent, α from the pair', () => {

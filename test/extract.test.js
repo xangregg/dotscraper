@@ -238,3 +238,21 @@ test('regression: a dot under a dot on the band is the band, and goes; two dots 
     const plain = bandScene();
     assert.equal(extractAll(plain.image)[0].fit.dots.length, 36);
 });
+
+const D3 = new URL('../bench-d3/', import.meta.url).pathname;
+
+test('regression: bench-d3 smooth, gray dots of r 3 at α 0.5 are translucent, and coincident pairs count two', { skip: !existsSync(`${D3}smooth.png`) && 'bench-d3 absent' }, () => {
+    // before: read as an opaque family of gray 181, since level 2 (140) had 1 flat pixel; the pairs at (172.8,
+    // 132.8) and (500.5, 265.2), each with a third dot over it, counted one each; 155 found for 160
+    const results = extractAll(readImage(`${D3}smooth.png`));
+    assert.equal(results.length, 1);
+    const [{ est, fit }] = results;
+    assert.equal(est.familyMeasure.kind, 'translucent');
+    assert.ok(Math.abs(est.style.alpha - 0.5) <= 0.05, `α ${est.style.alpha}`);
+    assert.deepEqual(est.style.color.map(Math.round), [102, 102, 102]);
+    for (const [x, y] of [[172.8, 132.8], [500.5, 265.2]]) {
+        const near = fit.dots.filter(d => Math.hypot(d.x - x, d.y - y) <= 1).length;
+        assert.equal(near, 2, `dots within 1 px of (${x}, ${y}): ${near}`);
+    }
+    assert.equal(fit.dots.length, 160);
+});

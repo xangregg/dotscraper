@@ -26,6 +26,14 @@ export const BOX_COLOR_TOL = 3; // 0–255 units (RGB distance) from the box's c
 // color read as a "fill" with the real fill for its outline)
 const OUTLINE_OPENING = 1.5; // px, radius of the disc that must remove an outline's color …
 const OUTLINE_MAX_THICK = 0.25; // … all but this share of it
+// Small translucent dots' overlaps seldom hold a flat 3×3 neighborhood: the lens of two dots of radius 3, or what a
+// third leaves of it, is a crescent a few pixels across (bench-d3 smooth: gray dots at α 0.5, level 2 at 140 with 39
+// pixels, 1 of them flat; level 3 at 121 with 20, none). In an exact render most of such a pixel's neighbors are its
+// very color, as no antialiased rim's are (smooth: of the grays from 100 to 177, only the levels have such pixels,
+// 140 10, 121 2). Exactly: within FLAT_TOL, noise near a page's color and the rims of a box past BOX_COLOR_TOL made
+// levels (nicest language's panel, 241, 240, 233, with 50 pixels near 236, 236, 227 for a family at α 0.72; protrusion3
+// measured without its box, 7 pixels at 3 units from the box's color: 120 found for 50).
+const NEARLY_FLAT_MIN_NEIGHBORS = 5; // of the 8, of the pixel's exact color
 
 /**
  * Tolerances that assume exact renders, and their JPEG replacements (for an image whose chroma jpeg.js has
@@ -103,6 +111,54 @@ export function flatMask(image, tol = EXACT_TOLERANCES) {
 }
 
 /**
+ * 1 where at least NEARLY_FLAT_MIN_NEIGHBORS of the pixel's 8 neighbors are exactly its color (borders are 0): the
+ * insides of exact plateaus, down to features a few pixels across. O(pixels).
+ *
+ * @param {import('./image.js').RgbaImage} image
+ * @returns {Uint8Array}
+ */
+export function nearlyFlatMask(image) {
+    const { width, height, data } = image;
+    const out = new Uint8Array(width * height);
+    for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+            const p = y * width + x;
+            let near = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    const q = p + dy * width + dx;
+                    if (q !== p && data[4 * q] === data[4 * p] && data[4 * q + 1] === data[4 * p + 1] && data[4 * q + 2] === data[4 * p + 2])
+                        near++;
+                }
+            }
+            out[p] = near >= NEARLY_FLAT_MIN_NEIGHBORS ? 1 : 0;
+        }
+    }
+    return out;
+}
+
+/**
+ * The scan with some pixels out of its flat masks (flat and nearlyFlat), for a rule that measures a family without
+ * them.
+ *
+ * @param {Scan} scan
+ * @param {(p: number) => boolean} drop  whether pixel p is left out
+ * @returns {Scan}
+ */
+export function withoutPixels(scan, drop) {
+    const flat = scan.flat.slice();
+    const nearlyFlat = scan.nearlyFlat?.slice() ?? null;
+    for (let p = 0; p < flat.length; p++) {
+        if (drop(p)) {
+            flat[p] = 0;
+            if (nearlyFlat)
+                nearlyFlat[p] = 0;
+        }
+    }
+    return { ...scan, flat, nearlyFlat };
+}
+
+/**
  * Whether a color's pixels are thin as a whole: an opening by OUTLINE_OPENING keeps under OUTLINE_MAX_THICK of them.
  *
  * @param {Scan} scan
@@ -126,8 +182,8 @@ export function isThin(scan, color) {
 /**
  * What a scan knows about its image, made once and handed to everything below estimateStyle instead of the image,
  * the page, the flat mask, the backgrounds and the tolerances one by one. A rule that reads the image differently
- * passes a copy with that part replaced ({ ...scan, flat: rest }); the copy shares `memo`, which holds answers about
- * the image's colors that many rules ask for (remembered).
+ * passes a copy with that part replaced ({ ...scan, B }, or withoutPixels for the flat masks); the copy shares
+ * `memo`, which holds answers about the image's colors that many rules ask for (remembered).
  *
  * @typedef {object} Scan
  * @property {import('./image.js').RgbaImage} image
@@ -135,6 +191,8 @@ export function isThin(scan, color) {
  * @property {{color: number[], fraction: number}} background  the page (backgroundColor)
  * @property {number[]} B  the page's color, 0–255
  * @property {Uint8Array} flat  flatMask(image, tol)
+ * @property {Uint8Array|null} nearlyFlat  nearlyFlatMask(image) with exact tolerances, for a weak level 2 (levels.js
+ *   findLevels); null with JPEG ones
  * @property {number[][]} pageBackgrounds  the page and the other large flat colors (axes.js backgroundColors)
  * @property {number[][]} backgrounds  pageBackgrounds, then the regions under the dots when there are any
  * @property {Map<string, any>} memo
@@ -150,7 +208,8 @@ export function scanOf(image, opts = {}) {
     const tol = opts.jpeg ? JPEG_TOLERANCES : EXACT_TOLERANCES;
     const background = backgroundColor(image);
     const pageBackgrounds = backgroundColors(image);
-    return { image, tol, background, B: background.color, flat: flatMask(image, tol), pageBackgrounds, backgrounds: pageBackgrounds, memo: new Map() };
+    const nearlyFlat = opts.jpeg ? null : nearlyFlatMask(image);
+    return { image, tol, background, B: background.color, flat: flatMask(image, tol), nearlyFlat, pageBackgrounds, backgrounds: pageBackgrounds, memo: new Map() };
 }
 
 // An answer about one color of the scan's image that depends on nothing else, computed once per scan: the same

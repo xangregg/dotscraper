@@ -9,7 +9,7 @@
 
 import { sub, unit } from './image.js';
 import { LEVEL_SEPARATION, EXACT_TOLERANCES, isThin } from './scan.js';
-import { isolatedDots } from './shape.js';
+import { isolatedDots, components } from './shape.js';
 
 /** @typedef {import('./scan.js').Scan} Scan */
 /** @typedef {import('./scan.js').Tolerances} Tolerances */
@@ -37,6 +37,15 @@ const MAX_STEP_RATIO = 0.95; // a level reached by a step larger than this × th
 // if it sits where a second level can: t₂ / t₁ = 2 − α, between these ratios.
 const WEAK_LEVEL_MIN_PIXELS = 2;
 const WEAK_LEVEL_RATIO = [1.05, 1.95];
+// With fewer flat pixels than that, small dots' overlaps can show in nearly flat ones (scan.js nearlyFlatMask, exact
+// colors only): bench-d3 smooth's gray dots of radius 3 at α 0.5, whose coincident pairs leave level 2 (140) 1 flat
+// pixel and 10 nearly flat, and whose single dots' rims have none in the window. A level 2 of this many pixels of
+// one color is a plateau, not a rim.
+const NEARLY_FLAT_LEVEL_MIN_PIXELS = 6;
+// … in pieces no longer than a lens: dots this small have no flat pixel at level 2, so their lenses are a few pixels
+// across (smooth: 2–5 px), and a line in the level's color across the page is a long piece (a 2 px line is nearly flat
+// all along, and opaque gray dots read as α 0.5 with a darker gray line as their level 2)
+const NEARLY_FLAT_MAX_EXTENT = 8; // px, a piece's longer side
 // A translucent family must fit the geometric model with a full color c a renderer could use. Gray text with two
 // shades can mimic a level sequence, but its fitted c falls far outside the RGB cube.
 const FIT_MAX_RMS = 2; // 0–255 units
@@ -59,7 +68,7 @@ const THIN_FILL_MIN_DOTS = 10;
  * @typedef {object} Level
  * @property {number} t      0–255 units along the line
  * @property {number[]} color  mean color of the flat pixels at the level
- * @property {number} count  flat pixels at the level
+ * @property {number} count  flat pixels at the level (nearly flat ones, for a weak level 2 seen only in them: findLevels)
  * @property {boolean} [inferred]  no flat pixel shows it: its color is the fit's (withMissingLevels), its count 0
  */
 
@@ -145,13 +154,13 @@ function votesForLevel(t, perp) {
  * later peaks are returned as `beyond`, typically opaque marks in the family's full color.
  *
  * @param {Scan|{image: object, flat: Uint8Array, tol?: Tolerances}} scan  its image, flat mask and tolerances
- *   (default EXACT_TOLERANCES)
+ *   (default EXACT_TOLERANCES), and the nearly flat mask when it has one
  * @param {{t: Float32Array, perp: Float32Array}} proj
  * @param {boolean} [thinFirst]  keep a first level whose color is thin
  * @returns {{levels: Level[], beyond: Level[], thin: number}}  thin: the first levels left out as thin
  */
 export function findLevels(scan, proj, thinFirst = false) {
-    const { image, flat, tol = EXACT_TOLERANCES } = scan;
+    const { image, flat, nearlyFlat = null, tol = EXACT_TOLERANCES } = scan;
     const { t, perp } = proj;
     const nb = Math.ceil(LEVEL_MAX_T / LEVEL_BIN);
     const raw = new Float64Array(nb + 1);
@@ -176,31 +185,39 @@ export function findLevels(scan, proj, thinFirst = false) {
         }
         peaks.push(b);
     }
+    // the mask each peak's color is read from: the flat pixels, or the nearly flat ones for a weak level 2 seen only
+    // in them
+    const masks = peaks.map(() => flat);
     if (peaks.length === 1) {
-        // the strongest bin in the second-level window, its neighbors summed (a plateau of a few pixels can straddle
-        // two bins)
-        let best = -1;
-        let bestCount = 0;
-        // and as far from the first level as any two levels (shoulders of the first peak in compressed images gave
-        // ratios 1.05–1.07: beeswarm-boxplot, fibers, nicest language, violin)
+        // the second-level window, as far from the first level as any two levels (shoulders of the first peak in
+        // compressed images gave ratios 1.05–1.07: beeswarm-boxplot, fibers, nicest language, violin)
         const lo = Math.ceil(Math.max(WEAK_LEVEL_RATIO[0] * peaks[0], peaks[0] + LEVEL_SEPARATION / LEVEL_BIN));
         const hi = Math.min(nb - 1, Math.floor(WEAK_LEVEL_RATIO[1] * peaks[0]));
-        // raw counts: smoothing would carry the first peak's shoulder past LEVEL_SEPARATION (bench3 dots-packed.jpg)
-        for (let b = lo; b <= hi; b++) {
-            const c = raw[b - 1] + raw[b] + raw[b + 1];
-            if (raw[b] > 0 && c > bestCount) {
-                best = b;
-                bestCount = c;
+        const weak = weakLevel(raw, lo, hi);
+        if (weak.count >= WEAK_LEVEL_MIN_PIXELS) {
+            peaks.push(weak.bin);
+            masks.push(flat);
+        }
+        else if (nearlyFlat) {
+            const lens = lensPixels(image, nearlyFlat, proj, (lo - PEAK_HALF_WIDTH) * LEVEL_BIN, (hi + PEAK_HALF_WIDTH) * LEVEL_BIN);
+            const near = new Float64Array(nb + 1);
+            for (let p = 0; p < t.length; p++) {
+                if (lens[p])
+                    near[Math.min(nb, Math.round(t[p] / LEVEL_BIN))]++;
+            }
+            const nearWeak = weakLevel(near, lo, hi);
+            if (nearWeak.count >= NEARLY_FLAT_LEVEL_MIN_PIXELS) {
+                peaks.push(nearWeak.bin);
+                masks.push(lens);
             }
         }
-        if (bestCount >= WEAK_LEVEL_MIN_PIXELS)
-            peaks.push(best);
     }
-    const found = peaks.map(b => {
+    const found = peaks.map((b, i) => {
         const sum = [0, 0, 0];
         let count = 0;
+        const mask = masks[i];
         for (let p = 0; p < t.length; p++) {
-            if (flat[p] && votesForLevel(t[p], perp[p]) && Math.abs(t[p] / LEVEL_BIN - b) <= PEAK_HALF_WIDTH) {
+            if (mask[p] && votesForLevel(t[p], perp[p]) && Math.abs(t[p] / LEVEL_BIN - b) <= PEAK_HALF_WIDTH) {
                 sum[0] += image.data[4 * p];
                 sum[1] += image.data[4 * p + 1];
                 sum[2] += image.data[4 * p + 2];
@@ -227,6 +244,49 @@ export function findLevels(scan, proj, thinFirst = false) {
         }
     }
     return { levels: found.slice(0, nSeq), beyond: found.slice(nSeq), thin };
+}
+
+// The nearly flat pixels that vote for a level from tLo to tHi along the line (0–255 units), in 4-connected pieces
+// no longer than NEARLY_FLAT_MAX_EXTENT: a weak level 2's lenses, not lines. O(pixels).
+function lensPixels(image, nearlyFlat, proj, tLo, tHi) {
+    const { width, height } = image;
+    const { t, perp } = proj;
+    const inWindow = new Uint8Array(t.length);
+    for (let p = 0; p < t.length; p++)
+        inWindow[p] = nearlyFlat[p] && t[p] >= tLo && t[p] <= tHi && votesForLevel(t[p], perp[p]) ? 1 : 0;
+    const out = new Uint8Array(t.length);
+    for (const piece of components(inWindow, width, height)) {
+        let [x0, y0, x1, y1] = [width, height, -1, -1];
+        for (const p of piece) {
+            const x = p % width;
+            const y = (p - x) / width;
+            x0 = Math.min(x0, x);
+            x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+        }
+        if (Math.max(x1 - x0, y1 - y0) + 1 <= NEARLY_FLAT_MAX_EXTENT) {
+            for (const p of piece)
+                out[p] = 1;
+        }
+    }
+    return out;
+}
+
+// The strongest bin from lo to hi of a level histogram, its neighbors summed (a plateau of a few pixels can straddle
+// two bins). Raw counts: smoothing would carry the first peak's shoulder past LEVEL_SEPARATION (bench3
+// dots-packed.jpg).
+function weakLevel(hist, lo, hi) {
+    let bin = -1;
+    let count = 0;
+    for (let b = lo; b <= hi; b++) {
+        const c = hist[b - 1] + hist[b] + hist[b + 1];
+        if (hist[b] > 0 && c > count) {
+            bin = b;
+            count = c;
+        }
+    }
+    return { bin, count };
 }
 
 // box sum over `half` bins either side
@@ -473,7 +533,7 @@ export function firstLevelFills(scan, c) {
  *
  * @param {Scan|{image: object, B: number[], flat: Uint8Array, tol?: Tolerances}} scan  its image, the color the line
  *   starts from (B), the flat mask and the tolerances; a rule measuring without some pixels passes
- *   { ...scan, flat: rest }
+ *   scan.js withoutPixels'
  * @param {number[]} seed  0–255
  * @returns {LevelMeasure}
  */
