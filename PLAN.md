@@ -5803,7 +5803,7 @@ another detector's: its gray dots at α 0.5 are read as an opaque family of gray
 once each, and the fifth is under the blue line, over another dot. Full benchmark: only those six rows changed (and
 times); over the rows scored before and after, time 2876.5 → 2879.7 s. Label bench: bench-d3 51 → 59
 axes, 48 → 54 solved, wrong still si's two; rotated's x labels and sci's "5e+6" aren't read (no scale on those axes,
-as for log-x's x). Elsewhere one change: tumour1's lane axis (bench-nature) now has its 7 ticks (lanes 5 → 6), its
+as for log-x's x; both read since, see below). Elsewhere one change: tumour1's lane axis (bench-nature) now has its 7 ticks (lanes 5 → 6), its
 row unchanged. Axes changed on other images too, with no row moving: cantons' and comment1's x lines run on through
 dots to 3 and 11 more labeled ticks; tegner (bench-pmc) has both axes, 10 and 11 labeled ticks, where it had none;
 bench-d3 dense, hollow and thousands read tick rows where gridlines stood in, at the same positions.
@@ -5814,3 +5814,31 @@ x line starts at the y tick, every turned label is its own tick's and the plot i
 the decades labeled (fails without `tickRows` or without the inner end's allowance); latency has no y axis (fails
 without the test past the inner end). Boxdots1 fails without the covered-line condition, the economist-like scene
 without the thinness, prot-cath-chris (`layers.test.js`) without the band test.
+
+#### Slanted x labels and a small "e" read (2026-11-29)
+
+The two bench-d3 axes left without a scale by the last change, both labels the reader couldn't read (`labels.js`):
+
+1. **Sci's "5e+6"** (d3's 10 px sans: 7 px digits). Its e, 6 px tall, scores 0.704 against the sign templates, under
+   `SIGN_MIN_SCORE` (0.72); the + scores 0.90. The second reading, which stands only when every label it reads fits
+   one scale, now takes signs from `LOOSE_SIGN_MIN_SCORE` (0.65) as it takes digits from `LOOSE_DIGIT_MIN_SCORE`.
+2. **Rotated's slanted x labels** ("1,200,000" turned −45°, ending at their ticks). Read upright, nothing. When an x
+   axis's labels fit no scale, `readSlanted` turns the band beyond the labels' nearest edge back by `SLANT_ANGLE`
+   (45°), sampled `SLANT_SCALE` (2) times finer, and reads it as a y axis is read: each label on the line through its
+   tick's turned place, the axis's shared line and second reading as usual. The scale is checked on the ticks as they
+   are, and the readings' boxes are turned back to the image's. The band runs to the image's edge: axes.js's boxes
+   end where its search does (8% of the height past the ticks, y 390 here), before each label's "1,", and with the
+   boxes alone every label read 200,000 to 900,000 and "000,000" (at 1× that made a linear scale, wrong). Measured on
+   the label's least sure digit: 1×, 0.31–0.62 and commas lost; 2×, 0.85–0.89 with every comma; 3×, digits as well
+   but most commas short of `COMMA_MIN_UNDER` (they hang 0–2 px under the feet against 1.4) and read "?". At 2× they
+   hang 1 px, the least that passes, so a comma here is near its limit. Only labels rising to the right are tried
+   (d3's examples, ggplot2's `angle = 45, hjust = 1`, Excel); no image has them falling, so that isn't.
+   Tried and not kept: points as thousands separators when there are two or more, each before three digits
+   ("1.200.000", as much of Europe writes them, and a slanted comma read as a point). Rotated reads its commas at 2×,
+   so nothing needed it.
+
+Label bench: bench-d3 54 → 56 of 59 axes solved, 442 → 457 of 523 labels read right; wrong still si's two; every
+other axis unchanged (the 19 lane axes and the rest without a scale stay without one). The fit doesn't use the
+labels, so the benchmark doesn't move. Reading both of rotated's axes takes about 100 ms. Tests (`labels.test.js`):
+sci's y labels (fails at `LOOSE_SIGN_MIN_SCORE` 0.72) and rotated's x labels, values and boxes (fails without the
+slanted reading, with the band ending at the boxes, at 1×, or with the boxes not turned back).
