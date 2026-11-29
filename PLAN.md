@@ -1276,8 +1276,8 @@ No other bench row changed. In the page: 171 dots, 2 flagged, no console errors.
       derivable from dog-ages.json through the measured 3× scale and offset) and bench-plos funnel, kept for its
       labels written along the y axis (bench-pmc's funnel is another figure, with truth). The four lane CSVs (cells1,
       hair1, protrusion3, tumour1) are scored since 2026-11-15 ("Bench: tick pairing for data truth").
-      bench-d3 (2026-11-28) has a CSV and a row for each of its 30, 7 of them not scored (ticks unmatched or no
-      family).
+      bench-d3 (2026-11-28) has a CSV and a row for each of its 31, all scored since 2026-11-29 (tiny's dots, and the
+      ticks of basic, sci, smooth, beeswarm, log-log and rotated).
 
 ### Phase 6 — Polish and deploy
 - [x] Layout and editing review (2026-11-12, below).
@@ -5734,3 +5734,83 @@ none (fails with `TINY_MIN_ISOLATED` 20; 35 and fewer make no color cluster); do
 (fails without the row test; at a whole-pixel spacing every speck has one sub-pixel offset and the dot test rejects
 them first); specks of radius 1 to 2 are none (fails without the one-size test); beside a family of r 5 dots, the
 specks stay specks; bench-d3 tiny P and R ≥ 0.99 (fails without the hairlines).
+
+#### bench-d3's unmatched ticks: lines through dots, tick marks without lines, turned labels (2026-11-29)
+
+Six bench-d3 images went unscored because the detected ticks didn't match the CSV header's: basic and sci (a dot on
+the y axis line), smooth and beeswarm (no axis lines), log-log (no axis lines, minor ticks) and rotated (x labels
+turned 45°). Each now finds every tick within 0.5 px of where the header puts it (`axes.js`):
+
+1. **Dots over an axis line** (basic, sci). A dot of r 4 hid 6 px of basic's y axis line, more than `LINE_GAP` (3),
+   so the line's run ended at the dot and no tick was looked for past it. `throughMarks` carries a dark line on from
+   each end across colored ink (up to `MARK_MAX_COVER_FRACTION`, 0.06 of the image) wherever its own dark ink resumes,
+   and along that only while its pixels touch, so a gap of page still ends it. Only the axis candidates get it, in
+   `detectAxes`, not `findLines` (the gridlines and the mask). Sci's two 0 ticks begin under the dot over the origin,
+   2 px of each hidden: `findTicks` skips colored ink at a tick's root where that ink covers the axis line too. Without
+   that condition the fill of boxdots1's green box, along its edge line, let dots' rims be ticks and the edge an x
+   axis.
+2. **Tick marks with no axis line** (smooth's x, Observable Plot's; beeswarm and log-log, d3 with the domain path
+   removed). `tickRows` finds rows of marks: dark strokes across the axis, `TICK_MIN_LENGTH` to
+   `TICK_MAX_LENGTH_FRACTION` long, at most a third as wide as long (`TICK_ROW_MAX_WIDTH`, 2 px at least), nothing
+   dark beside them but at their inner end, and page past their outer end (the end toward the image's nearer border).
+   At least `TICK_ROW_MIN` (3) with both ends level within 1 px make a row. A line stands in at their inner end,
+   thickness 0 and `edge`, as a panel's edge does, tried after dark lines and panel edges and before gridlines, and
+   `findTicks` and `findLabels` take it from there. What kept it right:
+   - The inner end may touch: the other axis's mark at the corner joins it there, and a gridline ending there darkens
+     its antialiased edge (log-log's 0.02 tick, 163 against `DARK_LUMINANCE` 180). The corner's two marks, 2 px thick
+     at 2x, overlap, so runs side by side merge with ends 1 px apart.
+   - The band a row spans holds only its marks (other dark or colored ink up to `TICK_ROW_MAX_OTHER`, 0.1 of
+     theirs): in a line of text the rest of the letters lie between the stems (beeswarm's x axis was the stems in its
+     "Group A" labels, its y axis those in its numbers, rows of more marks than the ticks'; the rule past the inner
+     end, below, keeps those out alone now, and prot-cath-chris needs this one).
+   - Thin: the economist-like test's label blocks (26 × 13 px) at the gridlines' ends were a row of "marks".
+   - Past the inner end, the plot: a row is none when more than half its marks have dark ink in line past their
+     inner end, within twice their length. A column of minus signs is level strokes with page beside them, and its
+     numbers follow in line (latency's y labels, "-1.0", 13 px on): it was a y axis that bounded the plot on the
+     right, and latency found 0 of its 100 dots.
+3. **Turned labels** (rotated). The x axis line ran on through the y axis's corner tick into its "30", 2 px off,
+   whose strokes were a tick at 37.5 that took the first turned label (centered 18 px left of its own tick) from the
+   corner tick. Most turned labels were then nearer no tick, and the plot side won the label search with three
+   "labels" (the y axis line above the corner, the top of the "30", a dot): every dot was masked as beyond the axis.
+   `withoutEndText` trims a dark line's end pieces past a gap where ink stands 2 px beyond its band on both sides
+   along 0.3 of the piece, glyph by glyph. With the line ending at the y tick, each turned label is its own tick's
+   (each one's box ends within 4 px of it), they outnumber the plot side's, and the plot is bounded below at the axis.
+   Tried and not kept:
+   - Anchoring a slanted word at its ink nearest the axis. Measured over every candidate word in the benchmark, the
+     spread between the ink nearest and farthest from the axis doesn't tell slanted labels apart (rotated's up to 0.67
+     of the length, other images' words to 0.80; 1.5–4.8 of the depth).
+   - Dropping a tick inside a label of the other axis, labeled or not (`beyondOther`), and ink touching the axis line
+     as a label on the side searched from the line itself: each fixed rotated before the trim, and neither is needed
+     after it (removing either fails no test), so both are out. The second broke a test whose y axis was right for
+     the wrong reason (`layers.test.js`, clipped dots: its 2 px axis reads 1 px thick where the dots cross it, its
+     real ticks are too wide for that, and the dots' rims were the ticks, "labeled" by the real tick marks touching
+     the line).
+   - Merging marks only with their outer ends level exactly (against the curves of letters): the band test keeps
+     beeswarm right without it. It also kept latency's minus signs out, by luck (their antialiased ends differ by a
+     pixel); without it latency's row went to 0 in a full run, which is how the minus signs were found.
+
+| image | before | after |
+|---|---|---|
+| basic | ticks unmatched (y 4 of 6) | 120 for 120, P/R 1.000 |
+| sci | ticks unmatched (x 9 of 11, y 5 of 6) | 120 for 120, P/R 1.000 |
+| smooth | ticks unmatched (no x ticks) | 155 for 160, P 1.000, R 0.969 |
+| beeswarm | ticks unmatched (none) | 210 for 210, P/R 1.000 |
+| log-log | ticks unmatched (13 x, 20 y for 5, 7) | 200 for 200, P/R 1.000 |
+| rotated | ticks unmatched (10 x for 9) | 130 for 130, P/R 1.000 |
+
+Rotated found no dots before this (the plot side's "labels"), unseen while it went unscored. Smooth's 5 misses are
+another detector's: its gray dots at α 0.5 are read as an opaque family of gray 181, so two coincident pairs count
+once each, and the fifth is under the blue line, over another dot. Full benchmark: only those six rows changed (and
+times); over the rows scored before and after, time 2876.5 → 2879.7 s. Label bench: bench-d3 51 → 59
+axes, 48 → 54 solved, wrong still si's two; rotated's x labels and sci's "5e+6" aren't read (no scale on those axes,
+as for log-x's x). Elsewhere one change: tumour1's lane axis (bench-nature) now has its 7 ticks (lanes 5 → 6), its
+row unchanged. Axes changed on other images too, with no row moving: cantons' and comment1's x lines run on through
+dots to 3 and 11 more labeled ticks; tegner (bench-pmc) has both axes, 10 and 11 labeled ticks, where it had none;
+bench-d3 dense, hollow and thousands read tick rows where gridlines stood in, at the same positions.
+
+Tests (`axes.test.js`): basic and sci find every tick (fails without `throughMarks` or the covered roots); rotated's
+x line starts at the y tick, every turned label is its own tick's and the plot is bounded below (fails without
+`withoutEndText`, or with it trimming one piece only); smooth's and beeswarm's ticks, and log-log's 37 and 55 with
+the decades labeled (fails without `tickRows` or without the inner end's allowance); latency has no y axis (fails
+without the test past the inner end). Boxdots1 fails without the covered-line condition, the economist-like scene
+without the thinness, prot-cath-chris (`layers.test.js`) without the band test.

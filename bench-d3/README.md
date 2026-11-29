@@ -22,8 +22,8 @@ the header and the x column, as in `bench3/`, the axis showing their names.
 
 The dots stay off the axis lines except in `basic` and `sci`: in the first drawing (2026-11-28) eight figures had a dot
 on the y axis line, as d3 draws data whose extent nices to a tick, and in each Dot Scraper found none of the y ticks
-past that dot, so their truth couldn't be placed. Those two keep it as the finding; the others' data now stops short
-of the axes' ends.
+past that dot, so their truth couldn't be placed. Those two keep it as the finding (found since 2026-11-29: the axis
+line is carried on through dots over it); the others' data now stops short of the axes' ends.
 
 To draw them again, from the repository's root: `npm install` (d3 is a dev dependency, served from `node_modules`),
 `npm run serve`, then `node bench-d3/make.mjs`. It opens `make.html` in headless Chrome through

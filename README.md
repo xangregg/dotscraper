@@ -27,8 +27,9 @@ the axes turn positions into data values. Everything runs in the browser, with t
 
 ### The steps
 
-1. **Axes and tick values.** The axes are long straight lines, a filled panel's edges, or gridlines, with tick
-   marks along them and label boxes beside the ticks. The labels are read as numbers by matching their glyphs
+1. **Axes and tick values.** The axes are long straight lines (carried on past dots drawn over them), a filled
+   panel's edges, rows of tick marks with no line, or gridlines, with tick marks along them and label boxes beside
+   the ticks. The labels are read as numbers by matching their glyphs
    against the shapes of digits and signs in common fonts, including exponents and scientific notation ("1e+05",
    "2 × 10³"). Values are offered only when the labels agree on one linear or log scale; otherwise you type them.
    The plot's bounds also tell the next step where to look.

@@ -25,6 +25,13 @@ const DARK_LUMINANCE = 180; // 0–255
 const AXIS_MIN_LABELED_TICKS = 2;
 const LINE_MIN_FRACTION = 0.3; // a line's longest run spans at least this fraction of the image
 const LINE_GAP = 3; // px: gaps up to this long don't break a run (antialiasing, dots over gridlines)
+// A dot drawn over an axis line ends its run (bench-d3 basic: a dot of r 4 on the y axis hid 6 px of it, and no
+// tick was looked for past it). The line goes on through colored ink no longer than this, where its own resumes.
+const MARK_MAX_COVER_FRACTION = 0.06; // of the image dimension along the line
+// Text joined to a line's end by a gap of LINE_GAP or less: ink this far beyond the line's band on both sides, along
+// more than END_TEXT_MIN_SHARE of the piece past the gap (withoutEndText)
+const END_TEXT_REACH = 2; // px
+const END_TEXT_MIN_SHARE = 0.3;
 // A gridline lies under the dots, and enough of them leave no run of LINE_MIN_FRACTION (song-cents: seven gridlines,
 // the longest runs of two of them 0.15 and 0.25 of the width under 325 dots). Its light ink is still most of the
 // row's: pieces of BROKEN_MIN_SEGMENT of the image or more that add up to LINE_MIN_FRACTION of it and fill
@@ -63,6 +70,14 @@ const TICK_MIN_LENGTH = 3; // px
 const TICK_MAX_LENGTH_FRACTION = 0.06; // of the image dimension along the tick
 const TICK_MAX_WIDTH_THICKNESSES = 3; // a tick is at most this many axis-line thicknesses wide (and ≥ 1 px)
 const TICK_LINE_CLEARANCE = 2; // px: a tick within this of a perpendicular line may be that line (an axis corner)
+// Tick marks without an axis line (d3 with its domain path removed, Observable Plot): a row of at least this many
+// marks, their ends level within TICK_ROW_END_TOL, stands in for the line (tickRows).
+const TICK_ROW_MIN = 3;
+const TICK_ROW_END_TOL = 1; // px
+// A mark is thin: 1 px by 6 at 1x, 2–3 by 12 at 2x (a block of a label's size, along gridlines' ends, is no mark)
+const TICK_ROW_MAX_WIDTH = 1 / 3; // × its length
+const TICK_ROW_MIN_WIDTH = 2; // px, allowed whatever the length (antialiased)
+const TICK_ROW_MAX_OTHER = 0.1; // other dark or colored ink across a row's band, as a share of its marks'
 const TICK_MINORITY_RATIO = 0.5; // ticks on the side with fewer than this × the other side's count are dropped
 const CORNER_SPACING_TOL = 0.03; // × spacing: a line at the axis's end this close to the ticks' progression is a tick
 // A tick is a straight stroke, about as long at its sides as at its middle; a dot touching a line is rounded, longest
@@ -379,6 +394,14 @@ function brokenLine(ink, n, at, beside, maxThick) {
     return [own[0].start, own[own.length - 1].end];
 }
 
+// 1 where a pixel is ink that isn't gray
+function coloredInk(image, ink, backgrounds) {
+    const color = new Uint8Array(image.width * image.height);
+    for (let p = 0; p < color.length; p++)
+        color[p] = !ink[p] && isInk(image.data, 4 * p, backgrounds) ? 1 : 0;
+    return color;
+}
+
 /**
  * Long thin straight gray lines, horizontal and vertical. A line is a long run of gray ink in its row or column, or,
  * for a light one under other marks, pieces that fill most of their span (brokenLine).
@@ -394,9 +417,7 @@ function brokenLine(ink, n, at, beside, maxThick) {
 export function findLines(image, ink, backgrounds) {
     const { width, height, data } = image;
     const maxThick = Math.max(LINE_MIN_MAX_THICKNESS, LINE_MAX_THICKNESS_FRACTION * Math.min(width, height));
-    const color = new Uint8Array(width * height);
-    for (let p = 0; p < color.length; p++)
-        color[p] = !ink[p] && isInk(data, 4 * p, backgrounds) ? 1 : 0;
+    const color = coloredInk(image, ink, backgrounds);
     const lines = [];
     for (const dir of ['h', 'v']) {
         const across = dir === 'h' ? height : width;
@@ -509,19 +530,266 @@ export function findLines(image, ink, backgrounds) {
 }
 
 /**
+ * A dark line carried on past colored marks drawn over it (dots on an axis line, MARK_MAX_COVER_FRACTION): from each
+ * end, across colored ink to where the line's own dark ink resumes, and along that, again and again. Past a mark the
+ * line goes on only while its pixels touch (a gap of page ends it, as text beyond the line's end is no part of it:
+ * bench-d3 sci, the y axis's "0e+0" 2 px past its tick on the x axis's row). Not for findLines, whose lines are the
+ * gridlines and the mask's too: only the axis lines' extent, for their ticks and labels.
+ *
+ * @param {Uint8Array} ink  from grayInk
+ * @param {Uint8Array} colored  1 where a pixel is ink that isn't gray
+ * @param {number} width  px
+ * @param {number} height  px
+ * @param {Line} line  dark
+ * @returns {Line}  the line, or a copy with `from` and `to` moved out
+ */
+function throughMarks(ink, colored, width, height, line) {
+    const h = line.dir === 'h';
+    const n = h ? width : height;
+    const k0 = Math.max(0, Math.round(line.pos - line.thickness / 2));
+    const k1 = Math.min(h ? height : width, k0 + Math.max(1, line.thickness));
+    const idx = h ? (k, j) => k * width + j : (k, j) => j * width + k;
+    const any = (j, test) => {
+        for (let k = k0; k < k1; k++) {
+            if (test(idx(k, j)))
+                return true;
+        }
+        return false;
+    };
+    const dark = j => any(j, p => ink[p] === 2);
+    const covered = j => !dark(j) && any(j, p => colored[p] || ink[p] === 1);
+    const maxCover = MARK_MAX_COVER_FRACTION * n;
+    // from `end`, the first pixel past the line going `step`, to the first past it once carried on
+    const extend = (end, step) => {
+        let j = end;
+        for (;;) {
+            let k = j;
+            while (k >= 0 && k < n && covered(k) && Math.abs(k - j) < maxCover)
+                k += step;
+            if (k === j || k < 0 || k >= n || !dark(k))
+                return j;
+            while (k >= 0 && k < n && dark(k))
+                k += step;
+            j = k;
+        }
+    };
+    const from = extend(Math.floor(line.from) - 1, -1) + 1;
+    const to = extend(Math.ceil(line.to), 1);
+    return from < line.from || to > line.to ? { ...line, from: Math.min(from, line.from), to: Math.max(to, line.to) } : line;
+}
+
+/**
+ * A dark line without the text its run took in at an end: a run bridges gaps up to LINE_GAP, and a label that close
+ * to the line's end, level with it, was part of it (bench-d3 rotated: the x axis line ran on through the y axis's
+ * corner tick into its "30", 2 px off, and found a tick in it, which took the first x label from the corner tick).
+ * The piece past the last gap at either end is text when ink stands beyond the line's band, END_TEXT_REACH px above
+ * and below it, along most of the piece. Like throughMarks, only for the axis lines' extent.
+ *
+ * @param {Uint8Array} ink  from grayInk
+ * @param {number} width  px
+ * @param {number} height  px
+ * @param {Line} line  dark
+ * @returns {Line}  the line, or a copy with `from` or `to` moved in
+ */
+function withoutEndText(ink, width, height, line) {
+    const h = line.dir === 'h';
+    const k0 = Math.max(0, Math.round(line.pos - line.thickness / 2));
+    const k1 = Math.min(h ? height : width, k0 + Math.max(1, line.thickness));
+    const idx = h ? (k, j) => k * width + j : (k, j) => j * width + k;
+    const across = h ? height : width;
+    const on = j => {
+        for (let k = k0; k < k1; k++) {
+            if (ink[idx(k, j)])
+                return true;
+        }
+        return false;
+    };
+    const tall = j => [k0 - END_TEXT_REACH, k1 - 1 + END_TEXT_REACH].every(k => k >= 0 && k < across && ink[idx(k, j)]);
+    // the end piece from `end` (inclusive) going `step`: where it stops and whether it is text
+    const trim = (end, step, stop) => {
+        let j = end;
+        while (j !== stop && on(j))
+            j += step;
+        // j: the first pixel past the piece; then a gap of at most LINE_GAP, and the line goes on
+        let g = j;
+        while (g !== stop && !on(g) && Math.abs(g - j) <= LINE_GAP)
+            g += step;
+        if (g === stop || !on(g) || g === j)
+            return end;
+        let n = 0;
+        for (let a = end; a !== j; a += step)
+            n += tall(a) ? 1 : 0;
+        return n > END_TEXT_MIN_SHARE * Math.abs(j - end) ? g : end;
+    };
+    // (piece by piece: each glyph of a label is one)
+    const repeat = (end, step, stop) => {
+        for (;;) {
+            const next = trim(end, step, stop);
+            if (next === end)
+                return end;
+            end = next;
+        }
+    };
+    const from = repeat(Math.ceil(line.from), 1, Math.floor(line.to));
+    const to = repeat(Math.ceil(line.to) - 1, -1, Math.ceil(line.from) - 1) + 1;
+    return from > line.from || to < line.to ? { ...line, from: Math.max(from, line.from), to: Math.min(to, line.to) } : line;
+}
+
+/**
+ * Rows of tick marks with no axis line (bench-d3 smooth's x axis, Observable Plot's; beeswarm's and log-log's, d3's
+ * with the domain path removed): short thin strokes of dark gray across the axis's direction, TICK_MIN_LENGTH to
+ * TICK_MAX_LENGTH_FRACTION long, no dark ink beside them but at their inner end, and page beyond their outer end (the end toward the
+ * image's nearer border, where the labels are). At least TICK_ROW_MIN of them whose two ends lie level within
+ * TICK_ROW_END_TOL are a row, and a line stands in at their inner end, thickness 0 and `edge`, as a panel's edge
+ * does: findTicks finds the marks off it and findLabels their labels beyond, and an axis needs labeled ticks there
+ * as anywhere. Text has such strokes too: the stems of letters, level in a line of it, with the rest of its letters
+ * between them (a row's band holds only its marks), and a column of minus signs, with numbers in line past them
+ * (most marks have the plot past their inner end, clear of dark ink). O(pixels), and O(band × marks) per row.
+ *
+ * @param {import('./image.js').RgbaImage} image
+ * @param {Uint8Array} ink  from grayInk
+ * @param {number[][]} backgrounds  from backgroundColors
+ * @param {Uint8Array} colored  1 where a pixel is ink that isn't gray
+ * @returns {Line[]}  thickness 0, `edge` true
+ */
+function tickRows(image, ink, backgrounds, colored) {
+    const { width, height, data } = image;
+    const rows = [];
+    for (const dir of ['h', 'v']) {
+        const h = dir === 'h';
+        const alongMax = h ? width : height;
+        const acrossMax = h ? height : width;
+        const at = (a, c) => (h ? c * width + a : a * width + c);
+        const maxLen = TICK_MAX_LENGTH_FRACTION * acrossMax;
+        const dark = (a, c) => a >= 0 && a < alongMax && c >= 0 && c < acrossMax && ink[at(a, c)] === 2;
+        // runs of dark ink across, at each position along (in order along)
+        const runs = [];
+        for (let a = 0; a < alongMax; a++) {
+            let c = 0;
+            while (c < acrossMax) {
+                if (!dark(a, c)) {
+                    c++;
+                    continue;
+                }
+                let e = c;
+                while (e < acrossMax && dark(a, e))
+                    e++;
+                if (e - c >= TICK_MIN_LENGTH && e - c <= maxLen)
+                    runs.push({ a, c0: c, c1: e });
+                c = e;
+            }
+        }
+        // marks: runs side by side with their ends within TICK_ROW_END_TOL (the corner, 2 px thick at 2x, where the
+        // other axis's mark joins: bench-d3 log-log), thin, with no dark ink beside them and page beyond the outer end
+        const byPos = new Map();
+        for (const r of runs)
+            byPos.set(r.a, [...(byPos.get(r.a) ?? []), r]);
+        const used = new Set();
+        const marks = [];
+        for (const r of runs) {
+            if (used.has(r))
+                continue;
+            used.add(r);
+            let { c0, c1 } = r;
+            let a1 = r.a + 1;
+            for (;;) {
+                const next = (byPos.get(a1) ?? []).find(q => !used.has(q) && Math.abs(q.c0 - r.c0) <= TICK_ROW_END_TOL && Math.abs(q.c1 - r.c1) <= TICK_ROW_END_TOL);
+                if (!next)
+                    break;
+                used.add(next);
+                c0 = Math.min(c0, next.c0);
+                c1 = Math.max(c1, next.c1);
+                a1++;
+            }
+            const a0 = r.a;
+            if (a1 - a0 > Math.max(TICK_ROW_MIN_WIDTH, TICK_ROW_MAX_WIDTH * (c1 - c0)))
+                continue;
+            // (but at the inner end: the other axis's mark at the corner joins it there, and a gridline ending
+            // there darkens the mark's antialiased edge)
+            const outerHigh = (c0 + c1) / 2 > acrossMax / 2;
+            const skip = TICK_ROW_END_TOL + 1;
+            let beside = false;
+            for (let c = outerHigh ? c0 + skip : c0; c < (outerHigh ? c1 : c1 - skip) && !beside; c++)
+                beside = dark(a0 - 1, c) || dark(a1, c);
+            if (beside)
+                continue;
+            const past = outerHigh ? c1 : c0 - 1;
+            let clear = past >= 0 && past < acrossMax;
+            for (let a = a0; a < a1 && clear; a++)
+                clear = !isInk(data, 4 * at(a, past), backgrounds);
+            // past the inner end, the plot: no dark ink in line with the mark for twice its length (past what may
+            // touch it there). A column of minus signs is a row of marks too, with its numbers in line past it
+            // (latency's y labels, "-1.0", 13 px on: the "axis" bounded the plot on the right, every dot masked).
+            const reach = 2 * (c1 - c0);
+            let text = false;
+            for (let d = skip; d < skip + reach && !text; d++) {
+                const c = outerHigh ? c0 - 1 - d : c1 + d;
+                for (let a = a0; a < a1 && !text; a++)
+                    text = dark(a, c);
+            }
+            if (clear)
+                marks.push({ a0, a1, c0, c1, outerHigh, text, luminance: luminance(data, 4 * at(a0, Math.floor((c0 + c1) / 2))) });
+        }
+        // Across the band the marks span, from the first to the last, the marks are its only dark or colored ink
+        // (TICK_ROW_MAX_OTHER of theirs): in a line of text the rest of the letters are there too (bench-d3
+        // beeswarm: the stems in its "Group A" labels and in the y axis's numbers were rows, of more marks).
+        const bandClear = level => {
+            const lo = Math.min(...level.map(m => m.c0));
+            const hi = Math.max(...level.map(m => m.c1));
+            const from = Math.min(...level.map(m => m.a0));
+            const to = Math.max(...level.map(m => m.a1));
+            const own = level.reduce((sum, m) => sum + (m.a1 - m.a0) * (m.c1 - m.c0), 0);
+            const inMark = (a, c) => level.some(m => a >= m.a0 && a < m.a1 && c >= m.c0 && c < m.c1);
+            let other = 0;
+            for (let a = from; a < to; a++) {
+                for (let c = lo; c < hi; c++) {
+                    if ((ink[at(a, c)] === 2 || colored[at(a, c)]) && !inMark(a, c))
+                        other++;
+                }
+            }
+            return other <= TICK_ROW_MAX_OTHER * own;
+        };
+        // rows: marks whose ends lie level
+        marks.sort((p, q) => (p.outerHigh - q.outerHigh) || ((p.outerHigh ? p.c1 : -p.c0) - (q.outerHigh ? q.c1 : -q.c0)));
+        for (let i = 0; i < marks.length;) {
+            const outer = m => (m.outerHigh ? m.c1 : m.c0);
+            const inner = m => (m.outerHigh ? m.c0 : m.c1);
+            let j = i + 1;
+            while (j < marks.length && marks[j].outerHigh === marks[i].outerHigh && Math.abs(outer(marks[j]) - outer(marks[i])) <= TICK_ROW_END_TOL)
+                j++;
+            const group = marks.slice(i, j);
+            i = j;
+            const mid = median(group.map(inner));
+            const level = group.filter(m => Math.abs(inner(m) - mid) <= TICK_ROW_END_TOL);
+            if (level.length < TICK_ROW_MIN || !bandClear(level) || level.filter(m => m.text).length > level.length / 2)
+                continue;
+            rows.push({
+                dir, pos: mid, thickness: 0, from: Math.min(...level.map(m => m.a0)), to: Math.max(...level.map(m => m.a1)),
+                luminance: median(level.map(m => m.luminance)), dark: false, edge: true,
+            });
+        }
+    }
+    return rows;
+}
+
+/**
  * Tick marks along a dark axis line: short gray strokes perpendicular to it with a dark core, on either side,
  * grouped into ticks. Along a panel's edge, which has no thickness to measure a tick's width by, a tick is no
  * wider than it is long, and may begin a few pixels out (EDGE_TICK_GAP_FRACTION). A tick that coincides with a
  * perpendicular line is marked `onLine`: it may be an axis corner (dropped later unless it has a label) or a zero
  * line crossing the axis (Laser: it is the 0 tick).
  *
+ * A tick may begin under colored ink where that ink covers the axis line too, a dot over the axis there (bench-d3
+ * sci: a dot at the origin hid both axes' 0 ticks for 2 px from the axes, and they showed past it).
+ *
  * @param {import('./image.js').RgbaImage} image
  * @param {Uint8Array} ink
  * @param {Line} axis
  * @param {Line[]} lines  all lines, to skip perpendicular ones
+ * @param {Uint8Array} [colored]  1 where a pixel is ink that isn't gray
  * @returns {Tick[]}
  */
-export function findTicks(image, ink, axis, lines) {
+export function findTicks(image, ink, axis, lines, colored = null) {
     const { width, height, data } = image;
     const h = axis.dir === 'h';
     const alongMax = h ? width : height;
@@ -533,6 +801,16 @@ export function findTicks(image, ink, axis, lines) {
     const near = (axis.pos - axis.thickness / 2);
     const far = (axis.pos + axis.thickness / 2);
     const perpendicular = lines.filter(l => l.dir !== axis.dir && l.dark);
+    // a mark over the axis line itself at `a` (a filled box along a line, its edge, covers none of it: boxdots1)
+    const lineCovered = a => {
+        let some = false;
+        for (let c = Math.max(0, Math.floor(near)); c < Math.min(acrossMax, Math.ceil(far)); c++) {
+            if (ink[at(a, c)] === 2)
+                return false;
+            some ||= colored[at(a, c)] === 1;
+        }
+        return some;
+    };
     const ticks = [];
     for (const side of ['before', 'after']) {
         const start = side === 'before' ? Math.floor(near) - 1 : Math.ceil(far);
@@ -547,6 +825,8 @@ export function findTicks(image, ink, axis, lines) {
         for (let a = Math.max(0, Math.floor(axis.from) - beyond); a < Math.min(alongMax, Math.ceil(axis.to) + beyond); a++) {
             let c = start;
             for (let gap = 0; gap < maxGap && c >= 0 && c < acrossMax && !ink[at(a, c)]; gap++)
+                c += step;
+            while (colored && lineCovered(a) && c >= 0 && c < acrossMax && colored[at(a, c)] && Math.abs(c - start) < maxLen)
                 c += step;
             begin[a] = c;
             let n = 0;
@@ -573,7 +853,7 @@ export function findTicks(image, ink, axis, lines) {
                 for (let k = a; k < b; k++) {
                     // weight by darkness of the stroke's first pixel, to center antialiased edges (at a panel's
                     // edge its second: the first is the edge's own, blended with the page's and the stroke's)
-                    const L = luminance(data, 4 * at(k, axis.edge ? begin[k] + step : start));
+                    const L = luminance(data, 4 * at(k, axis.edge ? begin[k] + step : begin[k]));
                     core = Math.min(core, L);
                     w += (255 - L) * len[k];
                     wpos += (255 - L) * len[k] * (k + 0.5);
@@ -1117,7 +1397,8 @@ export function detectAxes(image) {
     const all = backgroundColors(image);
     const backgrounds = all.filter((c, i) => i === 0 || Math.abs(luminance(c, 0) - luminance(all[0], 0)) < PANEL_MAX_CONTRAST);
     const ink = grayInk(image, backgrounds);
-    const lines = findLines(image, ink, backgrounds);
+    const colored = coloredInk(image, ink, backgrounds);
+    const lines = findLines(image, ink, backgrounds).map(l => (l.dark ? throughMarks(ink, colored, image.width, image.height, withoutEndText(ink, image.width, image.height, l)) : l));
     // labeled ticks drawn as strokes (a corner tick, on a line, has none) are straight, and their labels are in
     // plain view of the axis
     const axisLike = ticks => {
@@ -1126,6 +1407,7 @@ export function detectAxes(image) {
             && median(ticks.map(t => t.labelPath)) <= LABEL_PATH_MAX_INK;
     };
     const edges = panelEdges(image, backgrounds);
+    const rows = tickRows(image, ink, backgrounds, colored);
     // A line through the middle of the plot (the other axis has labeled ticks on both sides of it), when another line
     // of its direction lies at an end of the other axis, is a reference line, and that other one the plot's edge.
     // Biomarker: the zero line of two beeswarms in a frame; the dots on it are strokes off it as ticks are, 10 of them,
@@ -1143,7 +1425,7 @@ export function detectAxes(image) {
     // the line with the most ticks, of those given, that has labeled ticks as an axis has them (and isn't a
     // reference line across the other axis's plot)
     const among = (dir, given, other) => {
-        const candidates = given.filter(l => l.dir === dir).map(line => ({ line, ticks: findTicks(image, ink, line, lines) }));
+        const candidates = given.filter(l => l.dir === dir).map(line => ({ line, ticks: findTicks(image, ink, line, lines, colored) }));
         candidates.sort((a, b) => (b.ticks.length - a.ticks.length) || (dir === 'h' ? b.line.pos - a.line.pos : a.line.pos - b.line.pos));
         for (const c of candidates) {
             if (reference(c.line, other))
@@ -1156,7 +1438,7 @@ export function detectAxes(image) {
         return null;
     };
     const pick = (dir, other = null) => {
-        let best = among(dir, lines.filter(l => l.dark), other) ?? among(dir, edges, other);
+        let best = among(dir, lines.filter(l => l.dark), other) ?? among(dir, edges, other) ?? among(dir, rows, other);
         if (!best) {
             // gridlines perpendicular to this axis give its tick positions
             const other = dir === 'h' ? 'v' : 'h';

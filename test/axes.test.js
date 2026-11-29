@@ -6,6 +6,7 @@ import { detectAxes, backgroundColors, panelEdges, fitScale, toData, toPixel, re
 import { synthGraph, scatterPoints, labelBlocks } from '../src/core/synth.js';
 import { readPng, readImage } from '../tools/png.mjs';
 import { readTickLabels } from '../src/core/labels.js';
+import { readTruthCsv } from '../tools/truth-csv.mjs';
 
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (±${tol})`);
 
@@ -797,14 +798,14 @@ test('a light line in pieces is thin and fills its span; a dark line under dots 
     fill(rules, [430, 149, 520, 152], [229, 229, 229]);
     assert.deepEqual(detectAxes(rules).lines, []);
     // a dark line with light edges, dots over it: it is its longest run, as before, whatever its light edges' pieces
-    // add up to
+    // add up to, carried on through the dots to its ends (throughMarks; its longest run alone was 180–410)
     const dark = blank();
     fill(dark, [40, 149, 520, 152], [200, 200, 200]);
     fill(dark, [40, 150, 520, 151], [60, 60, 60]);
     for (const x of [70, 120, 170, 420, 470])
         disc(dark, x, 150, 10, [93, 146, 205]);
     const lines = detectAxes(dark).lines;
-    assert.deepEqual(lines.map(l => [l.dir, l.from, l.to, l.thickness, l.dark]), [['h', 180, 410, 3, true]]);
+    assert.deepEqual(lines.map(l => [l.dir, l.from, l.to, l.thickness, l.dark]), [['h', 40, 520, 3, true]]);
 });
 
 const GRADER1 = 'grader1-10.1371-journal.pone.0361887.png';
@@ -949,4 +950,91 @@ test('regression: lung-tumor and gait, gridlines in pieces are one and the panel
     const g = plosAxes('gait');
     assert.deepEqual(g.readings.x.scale.values, [0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6]);
     assert.deepEqual(g.readings.y.scale.values, [1.6, 1.4, 1.2, 1, 0.8, 0.6, 0.4, 0.2, 0]);
+});
+
+const D3 = new URL('../bench-d3/', import.meta.url).pathname;
+const hasD3 = name => existsSync(`${D3}${name}.png`);
+
+// a bench-d3 image's detected axes, and its ticks where its CSV header puts them through the plot area (linear or
+// log), px, in order along
+function d3Axes(name) {
+    const t = readTruthCsv(`${D3}${name}.csv`);
+    const a = t.plotArea;
+    const f = type => (type === 'linear' ? v => v : Math.log10);
+    const along = (scale, ticks, length, flip) => ticks.map(v => {
+        const u = (f(scale.type)(v) - f(scale.type)(scale.min)) / (f(scale.type)(scale.max) - f(scale.type)(scale.min));
+        return (flip ? 1 - u : u) * (length - 1);
+    });
+    const x = along(t.xScale, t.xTicks, a.width, false).map(p => a.left + 0.5 + p);
+    const y = along(t.yScale, t.yTicks, a.height, true).map(p => a.top + 0.5 + p).sort((p, q) => p - q);
+    return { ax: detectAxes(readPng(`${D3}${name}.png`)), want: { x, y } };
+}
+
+// detected ticks (px) are the wanted ones, each within 0.5 px
+function sameTicks(got, want, what) {
+    assert.equal(got.length, want.length, `${what}: ${got.map(p => p.toFixed(1))} for ${want}`);
+    got.forEach((p, i) => near(p, want[i], 0.5, `${what} tick ${i}`));
+}
+
+test('regression: bench-d3 basic and sci, dots over the axis lines hide no ticks', { skip: !hasD3('basic') && 'bench-d3 absent' }, () => {
+    // before: basic's y axis line ended at a dot of r 4 on it, which hid 6 px of it, and its 20 and 0 ticks past the
+    // dot were not looked for (4 of 6); sci's x axis began past the dots along it at the origin (9 of 11), and both of
+    // its 0 ticks start under a dot over the corner (throughMarks, findTicks' covered roots)
+    for (const name of ['basic', 'sci']) {
+        const { ax, want } = d3Axes(name);
+        sameTicks(ax.x.ticks.map(t => t.pos), want.x, `${name} x`);
+        sameTicks(ax.y.ticks.map(t => t.pos), want.y, `${name} y`);
+        assert.ok([...ax.x.ticks, ...ax.y.ticks].every(t => t.label), `${name}: every tick labeled`);
+    }
+});
+
+test('regression: bench-d3 rotated, the x axis line ends at the y axis\'s tick, not in its label', { skip: !hasD3('rotated') && 'bench-d3 absent' }, () => {
+    // before: the x axis line ran on through the y axis's corner tick into its "30" (2 px off), whose strokes made a
+    // tick that took the first turned x label; most of the others were nearer no tick, the y axis line, a dot and the
+    // top of the "30" on the plot's side were more "labels", and the plot was taken to lie above the axis: every dot
+    // masked (withoutEndText)
+    const { ax, want } = d3Axes('rotated');
+    near(ax.x.line.from, 50, 0.5, 'x axis line start');
+    sameTicks(ax.x.ticks.map(t => t.pos), want.x, 'x');
+    sameTicks(ax.y.ticks.map(t => t.pos), want.y, 'y');
+    // each turned label below the line, ending at its own tick
+    for (const t of ax.x.ticks) {
+        assert.ok(t.label && t.label[1] > ax.x.line.pos, `x tick ${t.pos} labeled below the line`);
+        near(t.label[2], t.pos, 4, `x label's end at its tick ${t.pos}`);
+    }
+    assert.deepEqual(plotBounds(ax), { left: 56.5, right: null, top: null, bottom: 348.5 });
+});
+
+test('regression: bench-d3 smooth, beeswarm and log-log, tick marks without axis lines are axes', { skip: !hasD3('smooth') && 'bench-d3 absent' }, () => {
+    // before: no x axis on smooth (Observable Plot's, under its last gridline); no axes on beeswarm (d3's, domain path
+    // removed); 13 and 20 ticks on log-log, from its gridlines, for its 5 and 7 labels. A line stands in at the marks'
+    // inner end (tickRows); on log-log the labels name the decades among the minor ticks (37 and 55 of them)
+    for (const name of ['smooth', 'beeswarm']) {
+        const { ax, want } = d3Axes(name);
+        sameTicks(ax.x.ticks.map(t => t.pos), want.x, `${name} x`);
+        sameTicks(ax.y.ticks.map(t => t.pos), want.y, `${name} y`);
+        assert.ok([...ax.x.ticks, ...ax.y.ticks].every(t => t.label && t.source === 'tick'), `${name}: tick marks, labeled`);
+        assert.ok(ax.x.line.edge && ax.y.line.edge, `${name}: lines standing in`);
+    }
+    const { ax, want } = d3Axes('log-log');
+    assert.equal(ax.x.ticks.length, 37);
+    assert.equal(ax.y.ticks.length, 55);
+    sameTicks(ax.x.ticks.filter(t => t.label).map(t => t.pos), want.x, 'log-log x labeled');
+    sameTicks(ax.y.ticks.filter(t => t.label).map(t => t.pos), want.y, 'log-log y labeled');
+    // the plot above the x marks and right of the y marks
+    const bounds = plotBounds(ax);
+    assert.deepEqual([bounds.right, bounds.top], [null, null]);
+    near(bounds.left, 112, 1, 'left');
+    near(bounds.bottom, 760, 1, 'bottom');
+});
+
+const LATENCY = new URL('../bench-pmc/latency-10.14814-phy2.15748.png', import.meta.url).pathname;
+
+test('regression: latency, a column of minus signs is no row of tick marks', { skip: !existsSync(LATENCY) && 'bench-pmc latency absent' }, () => {
+    // Excel's axes crossing in the middle of the plot: its y labels' minus signs ("-1.0") are level strokes in a
+    // column, each with page beside it, and they were a y axis (tickRows) that bounded the plot on the right and masked
+    // every dot. Past a minus sign's inner end its number follows, 13 px on; past a tick mark's, the plot.
+    const ax = detectAxes(readPng(LATENCY));
+    assert.equal(ax.y, null, `y axis at ${ax.y?.line?.pos}`);
+    assert.deepEqual(plotBounds(ax), { left: null, right: null, top: null, bottom: null });
 });
