@@ -5949,3 +5949,34 @@ marks off too. The rows are drawn anew after a change, which clears it until the
 takes the focus. Checked in the browser on bench-d3 log-x: hovering "100,000"'s row, editing "1" at 4× (panned to
 x 56.5), Tab to the next row, a click away clearing it, light and dark. The About text says so, and now lists 50k
 and slanted x labels among the labels read.
+
+#### degradation1's misses: a limit (2026-11-29)
+
+Looked at as the bench's worst real row, and recorded as a limit; no code changed. Against the source data it finds
+60 for 127 (R 0.339), but most rows are wholly hidden in the upper cluster. Against the hand truth of visible dots,
+60 for 70 (R 0.829), 12 missed; that truth is itself rough there (18 of its 70 dots have no data point within 12
+px, where isolated dots agree to 1–2.5 px), and about 5 of the 12 misses have one within 5 px: a ceiling near R
+0.90. The misses, by the fit's own objective (each true dot added to the finished fit, at its best depth, and
+refined, against dots at the same distance from the nearest found dot in three other directions):
+
+- **Mint, 7**: dots showing a crescent and an outline arc inside the union of discs. Each adds 0 to the objective,
+  as do the controls: in the union, fill and outline alike are "dot", so the outline crossing a mint dot, the only
+  sign of the one under it, isn't seen. Fitting the mint by its rings with the orange's well-measured ring (rms
+  0.044; its own measure 0.095) found 29 for 35 by the union, R 0.843 → 0.757: it gains one of a close pair the union
+  misses and loses seven the union finds, whose rings are under orange fills. These need a model reading fill and
+  outline together in drawing order, which would touch every outlined family (droplet1, grapes, stiffness, phase1).
+- **Orange, 2 of 5**: the objective wants them (838, 157 lowers it by 14 700 and 865, 113 by 4 700, λ 510; the
+  controls gain little or lose), but the ring births never get there. The best ring candidate in the image lies 10 px
+  from 838, 157 and settles on the dot at 827.7, 157.7; the next round adds a second dot on that one (826.5, 158.3),
+  a near-double at two depths that pays its way by drawing one ring over some neighbors and under others, as the
+  missing dot would; the merges later take it out. Tried and not kept: moving the upper dot of a near-double to the
+  best place within r of the lower (it found 837.3, 158.0, but the pair's loss rose by 130 000: the double's two
+  depths are worth more than the dot); a birth searched beside each near-double (at the upper dot's depth it chose
+  848.4, 161.8 for that pair, rejected, and in the top-right pile it added dots the deaths took out again, round
+  after round). A search for births beside every ring-fitted dot, depth by depth, might find them; it was left for
+  now (two dots here, and every ring-fitted family's fit would change).
+- **Orange, 3 of 5** (848, 106; 848, 121; 874, 86) don't lower the objective: their rings can't be told from their
+  neighbors'.
+
+The harness for this scored with the bench's own `groupRow` (pooled matching paired one mint truth with an orange dot
+and showed R 0.843).
