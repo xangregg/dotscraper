@@ -38,6 +38,8 @@ the axes turn positions into data values. Everything runs in the browser, with t
      plateaus, one more dot deep each.
    - An **opaque** family's pixels form round shapes of one size: whole dots standing alone, or circles that
      edges vote for.
+   - Dots under 2 px in radius have no inside, as text has none, so they count only when nothing else in the image
+     is dots: many specks of one size standing alone and not in rows (dotted lines, a row of decimal points).
    - A color with no whole dot of its own, its dots all touching or under others, is measured at the radius of
      the families already found, since a figure draws its groups with one marker size.
    - Two shades of one color at one transparency, such as gray and black, lie on one color line: a dot of the
@@ -112,6 +114,8 @@ The About panel in the app has the details and the keys.
 ## Limits
 
 - Opaque dots hide one another: a dot entirely behind others can't be found, so a stack's count is a lower bound.
+- Dots under 2 px in radius are found only when they are the image's one kind of dot, and overlapping ones can't
+  be counted from their union.
 - The ± values come from pixel noise alone; the real error is a few tenths of a pixel.
 - Data values are only as good as the tick values, read or typed, and the ticks found. The Axes section gives each
   axis's resolution in data units per pixel.

@@ -79,6 +79,24 @@ const DOT_MIN_RADIUS = 3; // px
 // measure r 2.5–2.74 but never have an isolated round component)
 const SMALL_DOT_MIN_RADIUS = 2; // px
 const SMALL_DOT_MIN_ISOLATED = 5;
+// Tiny dots, a last resort for an image with no family at all (tinyFamilies): under SMALL_DOT_MIN_RADIUS a dot is a
+// few pixels with no interior (bench-d3 tiny, r 1.5: interior share 0.001), as text is, so it can't pass the screens.
+// A set of them is told from text's specks by its number (wave1: 27 decimal points, comment1: 9 specks), by its one
+// size (tiny's single dots: r 1.28–1.44, 10th–90th percentile) and by not lying in rows or columns (dotted lines,
+// a row of labels' decimal points).
+const TINY_DOT_MIN_RADIUS = 1; // px
+const TINY_MIN_ISOLATED = 50;
+const TINY_MAX_SPREAD = 1.3; // 90th over 10th percentile of the isolated dots' radii
+const TINY_ROW_TOL = 0.5; // px: centers this close in y (or x) share a row (column)
+const TINY_ROW_NEIGHBORS = 3; // others in its row put a dot in a row …
+const TINY_ROW_EXCESS = 3; // … and this many times as many as scattered dots would put there
+const TINY_MAX_IN_ROWS = 0.3; // share of the isolated dots
+// The screen before a cluster is measured as tiny dots (each measure takes a second or more on a large image, and
+// noisy PNGs with no exact family tried every cluster, each of them several times: gc +15 s): the cluster's own
+// pixels in at least TINY_MIN_ISOLATED specks no wider or taller than TINY_MAX_SPECK with only the page around them,
+// TINY_SPECK_RING px out (a tiny dot's rim is within a pixel of its core; JPEG noise's specks lie in other ink).
+const TINY_MAX_SPECK = 4; // px
+const TINY_SPECK_RING = 2; // px
 export const SPECK_RADIUS_RATIO = 0.4; // × the largest family's radius: below it, a mostly-text color's dots are specks
 const DOT_MIN_ARC = 0.5; // fraction of the circumference for a Hough center to count
 const DOT_STRONG_ARC = 0.75;
@@ -958,13 +976,14 @@ export function measureOpaque(scan, color, others = [], outline = null, opts = {
     let cover = opaqueCoverage(ground);
     if (!stroke)
         fillSaturatedOverlaps(scan.image, cover.D, ground.B, color, ground.others);
-    let shape = opaqueRadius(ground, cover, scan.tol, opts.radius);
+    const tiny = opts.tiny ?? false;
+    let shape = opaqueRadius(ground, cover, scan.tol, opts.radius, false, tiny);
     // a plain family with no whole dot: read again as blurred dots, and so taken if that shows whole ones
     const soft = !shape.isolated.length && !outline && !stroke && !ground.paged ? softGround(scan, ground) : null;
     if (soft) {
         const softCover = opaqueCoverage(soft);
         fillSaturatedOverlaps(scan.image, softCover.D, soft.B, color, soft.others);
-        const softShape = opaqueRadius(soft, softCover, scan.tol, opts.radius, true);
+        const softShape = opaqueRadius(soft, softCover, scan.tol, opts.radius, true, tiny);
         if (softShape.isolated.length) {
             ground = soft;
             cover = softCover;
@@ -985,7 +1004,7 @@ export function measureOpaque(scan, color, others = [], outline = null, opts = {
     let coverageUnder = 0;
     let found = [];
     let under = [];
-    if (radiusPlausible(radius, isolated.length)) {
+    if (radiusPlausible(radius, isolated.length, tiny)) {
         const strong = cs => cs.filter(c => c.arc >= DOT_STRONG_ARC).length;
         const at = dotCenters(scan, ground, cover, shape, opts.fillRadius);
         ({ radius } = at);
@@ -1008,6 +1027,7 @@ export function measureOpaque(scan, color, others = [], outline = null, opts = {
         dotsUnder, coverageUnder,
         edgeInk, inkColors: ground.others, centers: found, centersUnder: under,
         ...(byFill ? { fillRadius: byFill.fillRadius } : {}),
+        ...(tiny ? { tiny } : {}),
         ...(paged ? { pageFill: true, fitColor, fillCenters: paged.centers } : {}),
         levels: [{ t: colorDistance(B, fitColor), color: fitColor, count: pixels }],
         beyond: [], fit: { alpha: 1, c: [...color], rms: 0, maxAbs: 0, underdetermined: true }, translucent: false,
@@ -1311,7 +1331,7 @@ function mixReader(ground, { D, edgeInk }) {
  * @returns {{isolated: object[], byFill: object|null, fillCover: Float32Array|null, radius: number,
  *   fromDistance: boolean}}  radius in px
  */
-function opaqueRadius(ground, cover, tol, given, blurred = false) {
+function opaqueRadius(ground, cover, tol, given, blurred = false, tiny = false) {
     const { outline, stroke, own } = ground;
     const { D, fillW, fillK } = cover;
     const { width, height } = ground.image;
@@ -1319,7 +1339,7 @@ function opaqueRadius(ground, cover, tol, given, blurred = false) {
     // (hair2: the stroke's black, so the decimal points and a colon's dots, r 4.9, outvoted the one whole dot, r 30.3)
     // are not its dots
     const fill = stroke ? fillW : own;
-    const isolated = isolatedDots(D, width, height, tol, blurred).filter(d => discShare(fill, width, height, d.cx, d.cy, ISOLATED_FILL_RADII * d.r) >= DOT_MIN_FILL);
+    const isolated = isolatedDots(D, width, height, tol, blurred, tiny).filter(d => discShare(fill, width, height, d.cx, d.cy, ISOLATED_FILL_RADII * d.r) >= DOT_MIN_FILL);
     // outlined or stroked dots without an isolated whole one: their fills give the radius, and the center search runs
     // on the fills, whose edges are each dot's own wherever it's on top (D's edge is the union's, joined to lines of
     // the fill's color and to touching dots; cells1's magenta, chained to its neighbors by gray lines that read as
@@ -1824,8 +1844,9 @@ function luminance(c) {
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 
-function radiusPlausible(radius, isolatedCount) {
-    return radius >= DOT_MIN_RADIUS || (radius >= SMALL_DOT_MIN_RADIUS && isolatedCount >= SMALL_DOT_MIN_ISOLATED);
+function radiusPlausible(radius, isolatedCount, tiny = false) {
+    return radius >= DOT_MIN_RADIUS || (radius >= SMALL_DOT_MIN_RADIUS && isolatedCount >= SMALL_DOT_MIN_ISOLATED)
+        || (tiny && radius >= TINY_DOT_MIN_RADIUS && isolatedCount >= TINY_MIN_ISOLATED);
 }
 
 /**
@@ -1836,7 +1857,7 @@ function radiusPlausible(radius, isolatedCount) {
  * @returns {boolean}
  */
 export function isDotFamily(f) {
-    return radiusPlausible(f.radius, f.isolated.length) && (f.strongDots >= DOT_MIN_STRONG || f.isolated.length >= DOT_MANY_ISOLATED) && f.coverage >= DOT_MIN_COVERAGE_ANY
+    return radiusPlausible(f.radius, f.isolated.length, f.tiny) && (f.strongDots >= DOT_MIN_STRONG || f.isolated.length >= DOT_MANY_ISOLATED) && f.coverage >= DOT_MIN_COVERAGE_ANY
         && (f.coverage >= DOT_MIN_COVERAGE || f.isolated.length >= DOT_MIN_ISOLATED || f.strongDots >= DOT_MANY_STRONG);
 }
 
@@ -1886,12 +1907,93 @@ export function opaqueFamilies(scan, translucent, ink = [], onProgress = null, r
     const paged = pageFilledFamily(scan);
     if (paged)
         search.out.push(paged);
+    // (withoutSpecks would drop tiny dots beside any other family; the test spares their search the time)
+    if (!search.out.length && !translucent.length)
+        search.out.push(...tinyFamilies(search));
     // Specks go before the others are measured again: a speck family's color can be a real family's stroke (hair3:
     // the black of the decimal points is the pink dots' outline, which excluded left their radius 18 for 28)
     const final = measuredForFit(search, withoutEchoes(scan.image, withoutSpecks(search.out, translucent.length > 0)));
     for (const f of final)
         f.under = final.filter(g => g !== f && drawnUnder(f, g, scan.image.width)).map(g => g.seed);
     return final.sort((a, b) => b.dots - a.dots);
+}
+
+// The last resort for an image with no family: each color cluster read as tiny dots (TINY_ constants), a family if it
+// passes the dot test with that many isolated dots of one size, not in rows. O(clusters · pixels), on images that
+// found nothing else.
+function tinyFamilies(search) {
+    const { scan } = search;
+    const out = [];
+    for (const { color } of search.clusters) {
+        if (out.some(f => colorDistance(f.seed, color) <= INK_TOL) || specks(scan.image, color, scan.backgrounds[0]) < TINY_MIN_ISOLATED)
+            continue;
+        const fam = measureOpaque(scan, color, otherInk(search, color), null, { tiny: true });
+        if (!isDotFamily(fam) || !oneSize(fam.isolated) || inRows(fam.isolated))
+            continue;
+        fam.interior = interiorShare(scan.image, color).share;
+        out.push(fam);
+    }
+    return out;
+}
+
+// How many components of a color's pixels (within CLUSTER_TOL) fit in a TINY_MAX_SPECK square with only the page
+// on the ring TINY_SPECK_RING px beyond their box. O(pixels).
+function specks(image, color, page) {
+    const { width, height, data } = image;
+    const isPage = p => Math.hypot(data[4 * p] - page[0], data[4 * p + 1] - page[1], data[4 * p + 2] - page[2]) <= INK_TOL;
+    let count = 0;
+    for (const comp of components(colorMask(image, color, CLUSTER_TOL), width, height)) {
+        if (comp.length > TINY_MAX_SPECK * TINY_MAX_SPECK)
+            continue;
+        const xs = comp.map(p => p % width);
+        const ys = comp.map(p => (p - p % width) / width);
+        const x0 = Math.min(...xs) - TINY_SPECK_RING;
+        const x1 = Math.max(...xs) + TINY_SPECK_RING;
+        const y0 = Math.min(...ys) - TINY_SPECK_RING;
+        const y1 = Math.max(...ys) + TINY_SPECK_RING;
+        if (x1 - x0 >= TINY_MAX_SPECK + 2 * TINY_SPECK_RING || y1 - y0 >= TINY_MAX_SPECK + 2 * TINY_SPECK_RING
+            || x0 < 0 || y0 < 0 || x1 >= width || y1 >= height)
+            continue;
+        let clear = true;
+        for (let x = x0; x <= x1 && clear; x++)
+            clear = isPage(y0 * width + x) && isPage(y1 * width + x);
+        for (let y = y0; y <= y1 && clear; y++)
+            clear = isPage(y * width + x0) && isPage(y * width + x1);
+        if (clear)
+            count++;
+    }
+    return count;
+}
+
+// whether isolated dots are of one size (TINY_MAX_SPREAD)
+function oneSize(isolated) {
+    const r = isolated.map(d => d.r);
+    return quantile(r, 0.9) <= TINY_MAX_SPREAD * quantile(r, 0.1);
+}
+
+// Whether more than TINY_MAX_IN_ROWS of the isolated dots lie in rows or columns: each one's neighbors within
+// TINY_ROW_TOL in y (or x), against what dots scattered over their span would have there. O(n log n + n · neighbors).
+function inRows(isolated) {
+    const n = isolated.length;
+    const inLine = new Uint8Array(n);
+    for (const key of ['cy', 'cx']) {
+        const order = [...isolated.keys()].sort((i, j) => isolated[i][key] - isolated[j][key]);
+        const v = order.map(i => isolated[i][key]);
+        const span = Math.max(1, v[n - 1] - v[0]);
+        const expected = (n - 1) * 2 * TINY_ROW_TOL / span;
+        const need = Math.max(TINY_ROW_NEIGHBORS, TINY_ROW_EXCESS * expected);
+        let lo = 0;
+        let hi = 0;
+        for (let k = 0; k < n; k++) {
+            while (v[k] - v[lo] > TINY_ROW_TOL)
+                lo++;
+            while (hi + 1 < n && v[hi + 1] - v[k] <= TINY_ROW_TOL)
+                hi++;
+            if (hi - lo >= need)
+                inLine[order[k]] = 1;
+        }
+    }
+    return inLine.reduce((t, b) => t + b, 0) > TINY_MAX_IN_ROWS * n;
 }
 
 function sameCluster(a, b) {
@@ -2261,7 +2363,7 @@ function measuredForFit(search, families) {
         const rings = f.solidRings ?? (inOutlineColor ? outlineRings(families)
             : stroked ? families.filter(g => g !== f).map(g => ({ fill: g.seed, reach: STROKE_RING })) : null);
         const others = [...colors.filter(c => c !== f.seed), ...search.levelColors, ...otherInk(search, f.seed), ...search.blendInk];
-        const measure = radius => measureOpaque(scan, f.seed, others, f.outline, { stroke: f.stroke, fillRadius: f.fillRadius, rings, radius });
+        const measure = radius => measureOpaque(scan, f.seed, others, f.outline, { stroke: f.stroke, fillRadius: f.fillRadius, rings, radius, tiny: f.tiny });
         const given = f.solidRadius ?? f.siblingRadius;
         let g = measure(given);
         let { siblingRadius } = f;

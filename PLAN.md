@@ -5691,3 +5691,46 @@ rest of the full benchmark is unchanged (every other row the same but for time).
 a note per image. Candidates, in rough order of reach: ticks on gridline-only and domain-less axes (smooth,
 beeswarm), a dot on an axis line ending the tick search (basic, sci), minor log ticks (log-x, log-log), white-outlined
 opaque dots, and dots of r 1.5 (tiny).
+
+#### Tiny dots: a last resort for an image with no family (2026-11-29)
+
+bench-d3 tiny (600 opaque dots of gray 51, r 1.5) found no family. The radius floor (`SMALL_DOT_MIN_RADIUS`, 2 px
+with 5 isolated dots) was not what stopped it, nor the fit: with the screens relaxed by hand the fit found 599 of the
+600. Three screens that keep text out stop dots this small:
+
+- `interiorShare`: a family's pixels are mostly interior (all 8 neighbors in its color, ≥ 0.1); tiny's are 0.001.
+  A dot 3 px across has no interior, as text has none.
+- `isolatedDots`: a whole dot has at least `ISOLATED_MIN_AREA` (12) pixels and moments within 5% of a disc's; tiny's
+  single dots have 6–8 pixels, aspect 1.07–1.57 and moment ratio 1.01–1.04 (10th–90th percentile): on so few pixels
+  the moments are the pixel grid's.
+- `radiusPlausible`: radius ≥ 2 px.
+
+What tells tiny dots from text's specks is the set, not one speck: many (wave1 has 27 decimal points, comment1 9
+specks), of one size, and not in rows or columns. So, as a last resort when nothing else in the image is a family
+(`opaque.js tinyFamilies`, run when no opaque or translucent family was found; `withoutSpecks` would drop tiny dots
+beside any other family anyway), each color cluster is measured with `tiny`:
+
+1. `isolatedDots(…, tiny)` also takes components of `TINY_MIN_AREA` (4) to 12 px with aspect ≤ 1.6 and moment
+   ratio ≤ 1.1, never deeper than one dot.
+2. `radiusPlausible` has a tier of its own: radius ≥ 1 px with ≥ `TINY_MIN_ISOLATED` (50) isolated dots.
+3. The family must pass `isDotFamily` as any other, its isolated radii within `TINY_MAX_SPREAD` (1.3, 90th over 10th
+   percentile), and no more than 0.3 of them in a row or column (≥ 3 others within 0.5 px in y or x, and 3 times as
+   many as dots scattered over their span would have there).
+4. The measure carries `tiny` through `measuredForFit`, and `buildMask` masks 1 px lines for it (`hairline`: runs of
+   family pixels with no family pixel on either side across them, 3 radii long). The axis lines are left unmasked one
+   radius out, for dots centered on them (`OUTSIDE_MARGIN_RADII`), and a gray family reads black as its own (black is
+   on its color line): where a tick met an axis line the fit put a dot, 16 extras, P 0.972.
+5. A cheap screen first (`specks`): the cluster's own pixels must lie in ≥ 50 specks no larger than 4 × 4 px with only
+   the page on the ring 2 px around them. Without it the noisy PNGs with no exact family measured every cluster in
+   each of their scans: gc 42 → 58 s, kite1 26 → 39 s, +4% on the whole bench; with it gc's scan takes 41.6 s.
+
+tiny: no family → 599 found for 600, P 1.000, R 0.998, r 1.49, in the app too (599 dots, 9 flagged, no console
+errors). The miss is a clump of four dots within 2.1 px; overlapping dots this small can't be counted from their
+union. Full benchmark: only tiny's row changed (tiny2, the same points at r 2.5, added since, finds 595 by the
+existing r ≥ 2 tier); time +0.6% summed. A user's pick of a color (Add family by color) doesn't try the tiny reading.
+
+Tests: 300 scattered dots of r 1.5 are a tiny family (fails without the tiny tier in `isolatedDots`); 45 specks are
+none (fails with `TINY_MIN_ISOLATED` 20; 35 and fewer make no color cluster); dotted lines 12.37 px apart are none
+(fails without the row test; at a whole-pixel spacing every speck has one sub-pixel offset and the dot test rejects
+them first); specks of radius 1 to 2 are none (fails without the one-size test); beside a family of r 5 dots, the
+specks stay specks; bench-d3 tiny P and R ≥ 0.99 (fails without the hairlines).

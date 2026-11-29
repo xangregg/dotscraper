@@ -26,6 +26,13 @@ const ISOLATED_HALF_LEVEL = 0.5; // counts
 // 12 px or so can't be told from a disc this way.
 const ISOLATED_MAX_REACH = [1.05, 0.75]; // × r, plus px
 const ISOLATED_BLUR_RADIUS_TOL = 0.05; // × r, between the radius of the soft area and of the area at half coverage
+// Tiny dots (bench-d3 tiny: r 1.5, 6–8 pixels each) are under ISOLATED_MIN_AREA, and on so few pixels their moments
+// are the pixel grid's as much as the disc's: aspect 1.07–1.57 and moment ratio 1.01–1.04 (10th–90th percentile of
+// tiny's single dots). They count only when the caller asks (opaque.js's last resort for an image with no family),
+// which judges them as a set: many, of one size, not in rows.
+const TINY_MIN_AREA = 4; // px
+const TINY_MAX_ASPECT = 1.6;
+const TINY_MAX_MOMENT_RATIO = 1.1;
 // Outlined dots (bench1 stroked-dots: a light gray fill, a darker ring 2 px wide at the rim) read deeper than one dot
 // at the ring, so none passed as isolated. A component above ISOLATED_MAX_LEVEL is still one dot if every such pixel
 // lies in its outer part, beyond this fraction of the radius from the center. The ring need not be at the rim:
@@ -98,14 +105,16 @@ export function components(D, width, height) {
  * @param {number} height
  * @param {Tolerances} [tol]
  * @param {boolean} [blurred]  blurred discs count too (ISOLATED_HALF_LEVEL)
+ * @param {boolean} [tiny]  components under ISOLATED_MIN_AREA count too, by the looser TINY_ limits
  * @returns {{cx: number, cy: number, r: number, aspect: number, box: number[], ringed: boolean}[]}  ringed: deeper
  *   than one dot only in its outer part (an outline)
  */
-export function isolatedDots(D, width, height, tol = EXACT_TOLERANCES, blurred = false) {
+export function isolatedDots(D, width, height, tol = EXACT_TOLERANCES, blurred = false, tiny = false) {
     const dots = [];
     const m = EDGE_RING;
     for (const comp of components(D, width, height)) {
-        if (comp.length < ISOLATED_MIN_AREA)
+        const small = comp.length < ISOLATED_MIN_AREA;
+        if (small && !(tiny && comp.length >= TINY_MIN_AREA))
             continue;
         let maxD = 0;
         let x0 = width;
@@ -183,8 +192,13 @@ export function isolatedDots(D, width, height, tol = EXACT_TOLERANCES, blurred =
                 corners[(dx > 0 ? 1 : 0) + (dy > 0 ? 2 : 0)] = true;
         }
         const blurredDisc = blurred && Math.sqrt(2 * halfTr / halfArea) / halfR <= ISOLATED_MAX_MOMENT_RATIO && Math.abs(r - halfR) <= ISOLATED_BLUR_RADIUS_TOL * r;
-        if (aspect > ISOLATED_MAX_ASPECT || (Math.sqrt(2 * tr) / r > ISOLATED_MAX_MOMENT_RATIO && !blurredDisc) || corners.every(Boolean))
+        if (small) {
+            if (aspect > TINY_MAX_ASPECT || Math.sqrt(2 * tr) / r > TINY_MAX_MOMENT_RATIO || maxD > ISOLATED_MAX_LEVEL)
+                continue;
+        }
+        else if (aspect > ISOLATED_MAX_ASPECT || (Math.sqrt(2 * tr) / r > ISOLATED_MAX_MOMENT_RATIO && !blurredDisc) || corners.every(Boolean)) {
             continue;
+        }
         let ringed = false;
         if (maxD > ISOLATED_MAX_LEVEL) {
             // deeper than one dot: an outline if all of that is in the outer part

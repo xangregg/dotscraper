@@ -464,6 +464,20 @@ function linesThroughDots(thin, D, width, height, radius, measured) {
     return added;
 }
 
+// The pixels of `mask` one pixel wide across a row or a column: neither neighbor across it (above and below, or left
+// and right) in the mask. Runs of them are 1 px lines (markRuns). O(pixels).
+function hairline(mask, width, height) {
+    const out = new Uint8Array(mask.length);
+    for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+            const p = y * width + x;
+            if (mask[p] && ((!mask[p - width] && !mask[p + width]) || (!mask[p - 1] && !mask[p + 1])))
+                out[p] = 1;
+        }
+    }
+    return out;
+}
+
 // Marks as thin the pixels of `mask` in a run along a row or a column at least `length` px long. O(pixels).
 function markRuns(mask, thin, width, height, length) {
     const along = (count, step, start) => {
@@ -1199,6 +1213,11 @@ export function buildMask(image, estimate, opts = {}) {
                 narrow[p] = 0;
         }
         markRuns(narrow, thin, width, height, THIN_MIN_LENGTH_RADII * style.radius);
+        // Tiny dots (opaque.js tinyFamilies) are too small for the openings to tell a 1 px line from their rims, and
+        // the axis lines, kept for dots centered on them (OUTSIDE_MARGIN_RADII), drew dots where ticks meet them
+        // (bench-d3 tiny: 16 extras). A 1 px line is a run with no family pixel on either side; a dot is 3 px across.
+        if (opaque && estimate.familyMeasure?.tiny)
+            markRuns(hairline(deep, width, height), thin, width, height, THIN_MIN_LENGTH_RADII * style.radius);
         barPieces(short, deep, thin, width, height, style.radius);
         // the family's ink that the opening kept only with other ink beside it: a dash touching a dot of another
         // color (prot-cath-chris: the red curve between green and blue dots), a piece a dashed line may take in

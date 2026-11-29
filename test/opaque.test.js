@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRng } from '../src/core/rng.js';
 import { scanOf } from '../src/core/scan.js';
-import { measureOpaque, familyRings, colorClusters, isDotFamily } from '../src/core/opaque.js';
+import { measureOpaque, familyRings, colorClusters, isDotFamily, opaqueFamilies } from '../src/core/opaque.js';
 import { estimateStyle, opaqueFamilyEstimate } from '../src/core/style.js';
 import { buildMask } from '../src/core/layers.js';
 import { fitDots } from '../src/core/fit.js';
@@ -1740,4 +1740,66 @@ test('regression: corneal, blurred black dots and thick open circles of the same
     const rings = matchDots(open, results[1].fit.dots, 0.5 * results[1].fit.radius);
     assert.equal(rings.pairs.length, 58, `${rings.pairs.length} of 58 circles found`);
     assert.ok(results[1].fit.dots.length <= 62, `${results[1].fit.dots.length} circles in all`);
+});
+
+// Tiny dots (r 1.5): a family only as the last resort, when nothing else in the image is one (opaque.js tinyFamilies)
+const TINY_GRAY = [51, 51, 51];
+const tinyGraph = (points, families = []) => synthGraph({
+    width: 400, height: 300, background: [255, 255, 255],
+    families: [...families, { color: TINY_GRAY, alpha: 1, radius: 1.5, points }],
+});
+const scattered = (n, seed) => {
+    const rng = createRng(seed);
+    return Array.from({ length: n }, () => ({ x: 20 + 360 * rng.uniform(), y: 20 + 260 * rng.uniform() }));
+};
+const tinyOf = image => opaqueFamilies(scanOf(image), []);
+
+test('tiny dots: 300 scattered dots of r 1.5 are a family, found by their isolated dots', () => {
+    const fams = tinyOf(tinyGraph(scattered(300, 7)).image);
+    assert.equal(fams.length, 1);
+    assert.ok(fams[0].tiny, 'by the last resort');
+    near(fams[0].radius, 1.5, 0.2, 'radius');
+});
+
+test('tiny dots: 45 specks are no family (text has that many: wave1\'s 27 decimal points)', () => {
+    // (fewer are too few pixels to make a color cluster)
+    assert.equal(tinyOf(tinyGraph(scattered(45, 7)).image).length, 0);
+});
+
+test('tiny dots: specks in rows and columns are no family (dotted gridlines)', () => {
+    // 12.37 px apart: each whole and alone (at 6 px a dot's neighbors spoil its moments), at varying sub-pixel offsets
+    // (at one offset, as at a whole 12, the centers read too few to pass the dot test before the rows are asked)
+    const points = [];
+    for (let y = 40.6; y <= 260; y += 55) {
+        for (let x = 20.3; x <= 380; x += 12.37)
+            points.push({ x, y });
+    }
+    for (let x = 60.4; x <= 340; x += 70) {
+        for (let y = 20.2; y <= 280; y += 12.37)
+            points.push({ x, y });
+    }
+    assert.equal(tinyOf(tinyGraph(points).image).length, 0);
+});
+
+test('tiny dots: specks of many sizes are no family (text\'s pieces)', () => {
+    const rng = createRng(11);
+    const families = [1, 1.25, 1.5, 1.75, 2].map(radius => ({ color: TINY_GRAY, alpha: 1, radius, points: scattered(70, Math.round(rng.uniform() * 1e6)) }));
+    assert.equal(tinyOf(synthGraph({ width: 400, height: 300, background: [255, 255, 255], families }).image).length, 0);
+});
+
+test('tiny dots: beside a family of ordinary dots, specks stay specks', () => {
+    const big = { color: [31, 119, 180], alpha: 1, radius: 5, points: scattered(40, 3) };
+    const fams = tinyOf(tinyGraph(scattered(300, 7), [big]).image);
+    assert.equal(fams.length, 1);
+    near(fams[0].radius, 5, 0.3, 'the blue dots\' radius');
+});
+
+const D3 = new URL('../bench-d3/', import.meta.url).pathname;
+
+test('regression: bench-d3 tiny, 600 dark gray dots of r 1.5, and no dots where ticks meet the axis lines', { skip: !existsSync(`${D3}tiny.png`) && 'bench-d3 absent' }, () => {
+    // before: "No dot family found"; then 16 extras on the axis lines at the ticks
+    const image = readImage(`${D3}tiny.png`);
+    const px = truthPixelsByTicks(readTruthCsv(`${D3}tiny.csv`), detectAxes(image));
+    const r = groupRow('tiny', px.dots, extractAll(image), 0);
+    assert.ok(r.recall >= 0.99 && r.precision >= 0.99, `P ${r.precision} R ${r.recall} (${r.found} found)`);
 });
