@@ -6256,3 +6256,42 @@ each of TWIN_MIN_INK, TWIN_MAX_FILL, the reach, `ceded`, the sibling ring, one t
 swarm-box-dashed's test, now R ≥ 0.925) fails a test; the reading only near
 twins and `darker` fail only beeswarm-boxplot's (local; without `darker` its gray twin has 4 dots for 3): the clean
 synthetic image shows no phantoms without either.
+
+#### The fit's repeated rounds, and its fit again at a larger radius (2026-11-30)
+
+Seen in the app on beeswarm-boxplot: during Find dots, the dots by the box plot's lines appeared, vanished, came back,
+and one dot blinked through the last rounds. Logged from fitDots' progress in Node:
+- The vanishing was fitDots' second fit. The red family's first fit (r 8.99, 388 dots) left 4 near-coincident pairs
+  (COINCIDENT_MIN_PAIRS 3), so it was fitted again 0.5 px larger from the Hough candidates at that radius alone: 329,
+  without the 60 dots births had added by the lines, which births then added again. Its objective was no lower and the
+  first fit was kept: 7.7 s of the family's 11.8.
+- The blinking was a cycle in the rounds: a birth by a box's side where 0.169 of the dot's disc showed, the
+  refinement after the births moving it to 0.141 (masked pixels cost nothing), deaths removing it as too hidden
+  (MIN_VISIBLE_OPAQUE 0.15), and the next round's births, whose tabu is forgotten each round, adding it again: every
+  round to MAX_ROUNDS, in the red family's second fit and the gray family's only one (5.7 s of its 10.8). A synthetic
+  dot under a masked strip with two neighbors over it cycles the same way, and in other variants a split, or a birth
+  that pushes out a neighbor, is undone each round instead.
+
+Changed: fitOnce ends the rounds when one leaves the same dots as the one before (each within SAME_ROUND_RADII = 0.25 r,
+as many; logged as `repeated`), whatever move it undid; and the fit again at a larger radius (both the doubled and the
+coincident one) starts from the Hough candidates and the last fit's dots away from them (`seeds`, withSeeds). On
+beeswarm-boxplot in Node: the red family's second fit starts from its 388 dots and ends after 2 rounds, 7.7 s in all
+for 11.8; the gray 6.3 s for 10.8; the same dots.
+
+Tried, not kept:
+- Keeping a birth's site tabu after deaths removed its dot (until a birth near it succeeds): it ends the birth cycle
+  but not those of splits or displaced neighbors, which the repeat test ends too.
+- Not letting the refinement move a dot from at least MIN_VISIBLE_OPAQUE seen to under it. It finds real dots under box
+  lines (beeswarm-boxplot 691 → 701, R 0.968 → 0.983; swarm-box-dashed R 0.926 → 0.939; delta1, wave1, tegner and
+  engagement1 R up), but keeps phantoms the sliding used to remove: song-cents 324 → 342 found, P 0.985 → 0.933, all
+  18 new dots at 0.150–0.152 seen and 2.6–11.5 px from a truth dot, doubling it; kite1 27 → 30, corneal 125 → 127. The
+  real ones on beeswarm-boxplot sit at the limit too (0.150–0.160, within 1 px of the truth), so being held there
+  doesn't tell them apart. Removing deaths before births after the radius refit, with it, changed nothing without it.
+
+Bench (all else unchanged): tegner 74 → 75 found, P 0.986 → 0.987, R 0.973 → 0.987 (one of the truth's two pairs 0.1 r
+apart fitted as two); aerobic 197 → 196, R 0.869 → 0.865. The old rounds after a repeat weren't always the same
+(split and relocation tabus are kept across rounds), so the dots differ there by one each. Total time 3303 → 3236 s
+at 5 jobs (beeswarm-boxplot 144 → 133 s, gradient-dots-stroke 45 → 36, cells1 40 → 32). Tests (fit.test.js): a dot under a
+masked strip ends after two rounds with all 10 dots (before: six, the last birth placing it); with the radius 1 px
+small, the second fit's candidates include it. Mutation checks: without the repeat test or without the seeds, each
+fails its test.

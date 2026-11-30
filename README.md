@@ -80,9 +80,14 @@ the axes turn positions into data values. Everything runs in the browser, with t
    - **Refine:** each center moves in shrinking steps, down to 1/16 px.
    - **Add:** a dot goes where the residual shows a level missing, such as a dot stacked exactly on another.
    - **Split, move, remove, merge:** an opaque dot standing for two is split, and one between two is moved. Dots
-     that don't pay for themselves are removed, and pairs that read better as one are merged.
+     that don't pay for themselves, or show too little to report, are removed, and pairs that read better as one are
+     merged. The rounds end when one changes nothing, or leaves the same dots as the one before: a dot added and
+     then refined to where it is removed would otherwise be added again in every round.
    - **Radius:** after the rounds, the radius is refitted, and two opaque dots nearly on top of each other in a
-     blurred or JPEG image are merged.
+     blurred or JPEG image are merged. When most of an opaque family's dots end up in close pairs, the radius was
+     too small to cover a dot, and the fit runs again 0.5 px larger (up to three times); when a few pairs lie nearly
+     on one spot, it tries 0.5 px larger, step by step while that scores better. Each such fit starts from the
+     Hough candidates at its radius and the dots already found.
 
    The moves resemble those of marked point process methods (birth, death, split, merge), which often explore them
    by simulated annealing. This search is greedy instead: a move is kept only when it lowers the score, with no

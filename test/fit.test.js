@@ -10,6 +10,7 @@ import { matchDots } from '../src/core/metrics.js';
 import { existsSync } from 'node:fs';
 import { readImage } from '../tools/png.mjs';
 import { extractAll, fitInput } from '../src/core/extract.js';
+import { estimateFamilies } from '../src/core/families.js';
 import jpeg from 'jpeg-js';
 import { detectAxes } from '../src/core/axes.js';
 import { readTruthCsv, truthPixelsByTicks } from '../tools/truth-csv.mjs';
@@ -398,4 +399,50 @@ test('regression: bench-r2 gg-overlap, opaque dots settled between two places ar
     const t = truth.findIndex(d => Math.hypot(d.x - 153.6, d.y - 374.8) < 0.5);
     const d = m.pairs.find(p => p.truth === t)?.d;
     assert.ok(d < 0.6, `153.6,374.8: matched ${d?.toFixed(2)} px off`);
+});
+
+// Opaque red dots r 9, one mostly under a masked strip (as a box plot's line) beside two others overlapping it: a
+// fit input at the radius less `shrink` px, and the truth
+const UNDER = { x: 100.3, y: 70.6 }; // px, the dot under the strip
+function underStrip(shrink = 0) {
+    const r = 9;
+    const truth = [{ x: 20, y: 20 }, { x: 50, y: 22 }, { x: 80, y: 19 }, { x: 140, y: 21 }, { x: 170, y: 20 }, { x: 30, y: 140 }, { x: 165, y: 141 },
+        UNDER, { x: UNDER.x + 1.8 * r, y: 72 }, { x: UNDER.x + 1.2 * r, y: 72 + 1.6 * r }];
+    const width = 200;
+    const height = 160;
+    const { image } = synthGraph({ width, height, background: [255, 255, 255], blur: 0.7, families: [{ color: [230, 20, 20], alpha: 1, radius: r, points: truth }] });
+    const est = estimateFamilies(image).estimates[0];
+    const mask = buildMask(image, est).mask.slice();
+    // the strip leaves 0.25 of the dot's disc seen, over MIN_VISIBLE_OPAQUE (0.15)
+    for (let y = 0; y < height; y++) {
+        for (let x = 80; x < UNDER.x + 0.6 * r; x++)
+            mask[y * width + x] = 1;
+    }
+    return { input: fitInput(est.image, est, mask, { ...est.style, radius: r - shrink }), truth };
+}
+const isUnder = d => Math.hypot(d.x - UNDER.x, d.y - UNDER.y) < 3;
+
+test('regression: rounds that undo their own moves end when one leaves the dots the last did', () => {
+    // the dot under the strip is born where 0.17 of it shows, refined to 0.14 and removed as too hidden; before, again
+    // in every round to MAX_ROUNDS (6); the birth after the radius refit, with no deaths after it, places it
+    const { input, truth } = underStrip();
+    const res = fitDots(input);
+    const rounds = res.log.filter(l => l.stage === 'round');
+    assert.ok(rounds.length <= 2, `${rounds.length} rounds: born/died ${rounds.map(l => `${l.born}/${l.died}`).join(' ')}`);
+    assert.ok(res.log.some(l => l.stage === 'repeated'));
+    assert.equal(res.dots.length, truth.length);
+    assert.equal(matchDots(truth, res.dots, 3).pairs.length, truth.length);
+});
+
+test('regression: a fit again at a larger radius starts from the dots the last one found too, not only the Hough candidates', () => {
+    // radius 1 px small: the first fit doubles the dots, the second is 0.5 px larger. Before, its candidates were
+    // Hough's alone, without the dot under the strip, which births then found again
+    const candidates = [];
+    const res = fitDots(underStrip(1).input, {}, p => {
+        if (p.stage === 'candidates')
+            candidates.push(p.dots.some(isUnder));
+    });
+    assert.ok(res.log.some(l => l.stage === 'doubled'), 'fitted again');
+    assert.deepEqual(candidates.slice(0, 2), [false, true]);
+    assert.ok(res.dots.some(isUnder));
 });

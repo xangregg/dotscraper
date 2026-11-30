@@ -124,6 +124,8 @@ const DOUBLED_MAX_BUMPS = 3;
 // objective 5% lower)
 const COINCIDENT_RADII = 0.15;
 const COINCIDENT_MIN_PAIRS = 3;
+// a round that leaves every dot within this of where the last left it repeats it: the rounds end (fitOnce)
+const SAME_ROUND_RADII = 0.25; // × r
 // Outlined dots whose rings and fills are this opaque hide what is under them, and one under another within
 // COINCIDENT_RADII × r is hidden but for a sliver of its ring. It still pays for itself where the image's rings are
 // wider or softer than the model's, a JPEG's: the sliver widens the upper dot's ring, and a black ring is 442 t units
@@ -1638,17 +1640,21 @@ export function fitDots(input, opts = {}, onProgress = () => {}) {
     // dot, so the fit puts in two, and the radius refit settles small because the pairs already cover it
     // (beeswarm-boxplot's gray at 8.7 px: 474 dots, 352 in close pairs; at 9.2, 282 and none). Fit again larger.
     const doubled = r => r.pairs.close > DOUBLED_MAX_SHARE * r.pairs.dots;
+    // Fit again, a little larger, from the Hough candidates at that radius and the dots the last fit found away from
+    // them (withSeeds): from the candidates alone, it had to find again by births the dots their votes miss, those
+    // mostly masked (beeswarm-boxplot's red: 60 of 388, by the box plot's lines)
+    const larger = r => fitOnce({ ...input, seeds: r.dots.map(({ x, y }) => ({ x, y })), style: { ...input.style, radius: r.radius + DOUBLED_RADIUS_STEP } }, opts, onProgress);
     if (input.style.alpha >= 1 && !input.style.layered && (opts.refitRadius ?? true)) {
         let k = 0;
         for (; k < DOUBLED_MAX_BUMPS && doubled(res); k++) {
-            const next = fitOnce({ ...input, style: { ...input.style, radius: res.radius + DOUBLED_RADIUS_STEP } }, opts, onProgress);
+            const next = larger(res);
             next.log.unshift({ stage: 'doubled', radius: res.radius, close: res.pairs.close, dots: res.pairs.dots });
             next.ms += res.ms; // the time of the fits before it too
             res = next;
         }
         const objective = r => r.loss + r.lambda * r.dots.length;
         for (; k < DOUBLED_MAX_BUMPS && res.pairs.coincident >= COINCIDENT_MIN_PAIRS; k++) {
-            const next = fitOnce({ ...input, style: { ...input.style, radius: res.radius + DOUBLED_RADIUS_STEP } }, opts, onProgress);
+            const next = larger(res);
             next.ms += res.ms;
             if (objective(next) >= objective(res)) {
                 res.ms = next.ms;
@@ -1695,6 +1701,31 @@ function withSeeds(centers, seeds, r) {
     return [...centers, ...seeds.filter(s => !near(s))];
 }
 
+// Whether two sets of dots are the same up to tol (px): as many, and each of b within tol of one of a. By a sweep in x:
+// O(n log n) plus the pairs within tol in x.
+function sameDots(a, b, tol) {
+    if (a.length !== b.length)
+        return false;
+    const xs = a.map(p => [p.x, p.y]).sort((u, v) => u[0] - v[0]);
+    for (const p of b) {
+        let lo = 0;
+        let hi = xs.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (xs[mid][0] < p.x - tol)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        let found = false;
+        for (let i = lo; i < xs.length && xs[i][0] <= p.x + tol && !found; i++)
+            found = Math.hypot(xs[i][0] - p.x, xs[i][1] - p.y) <= tol;
+        if (!found)
+            return false;
+    }
+    return true;
+}
+
 // fitDots without the radius check for doubled dots
 function fitOnce(input, opts, onProgress) {
     const t0 = Date.now();
@@ -1718,6 +1749,7 @@ function fitOnce(input, opts, onProgress) {
     log.push({ stage: 'candidates', dots: initial.length });
     report('candidates', 0, true);
     let tabu = [];
+    let last = null; // the dots as the last round left them
     const splitTabu = []; // kept across rounds: a split that failed fails again unless the dot moves
     const relocateTabu = []; // the same for relocations
     let rounds = 0;
@@ -1747,6 +1779,16 @@ function fitOnce(input, opts, onProgress) {
         report('round', round, true);
         if (!born && !split && !relocated && !died && !merged)
             break;
+        // A round can undo its own moves: a birth or a split the refinement then moves where deaths remove it, and
+        // the next round makes it again (beeswarm-boxplot's red: a dot by a box's side born where 0.169 of it shows,
+        // refined to 0.141, under MIN_VISIBLE_OPAQUE, removed, in every round to MAX_ROUNDS: half the family's time).
+        // Each such round leaves the dots the last one did, so that ends the rounds.
+        const now = fit.dots();
+        if (last && sameDots(last, now, SAME_ROUND_RADII * fit.style.radius)) {
+            log.push({ stage: 'repeated', round });
+            break;
+        }
+        last = now;
     }
     if (opts.refitRadius ?? true) {
         const tr = Date.now();
