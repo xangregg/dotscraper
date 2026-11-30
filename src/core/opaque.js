@@ -762,13 +762,18 @@ function ringOwners(image, own, rings) {
  * @param {number[]} outline  0–255
  * @param {number[][]} backgrounds  0–255, the page's first
  * @param {number[][]} others  0–255, the other families' fill colors
+ * @param {object} [opts]
+ * @param {boolean} [opts.darker]  pixels lighter than the fill, toward the page, are unknown rather than ring: where
+ *   page, fill and outline lie on one line, a plain dot's rim on the page passes through the outline's mix with the
+ *   page, and every plain dot read as a faint ring (beeswarm-boxplot's grays beside its outlined outliers)
+ * @param {number} [opts.reach]  px beyond the fill's thick parts that the outline is read (default OUTLINE_REACH)
  * @returns {{P: Float32Array, unknown: Uint8Array}}  P 0–FAMILY_RING_P
  */
-export function familyRings(image, fill, outline, backgrounds, others) {
+export function familyRings(image, fill, outline, backgrounds, others, opts = {}) {
     const { width, height, data } = image;
     const n = width * height;
     const own = colorMask(image, fill, CLUSTER_TOL);
-    let reach = dilate(opening(own, width, height, THICK_OPENING), width, height, OUTLINE_REACH);
+    let reach = dilate(opening(own, width, height, THICK_OPENING), width, height, opts.reach ?? OUTLINE_REACH);
     const theirs = ringOwners(image, own, others.map(c => ({ fill: c, reach: STROKE_RING })));
     const otherFill = others.length ? thickMembers(image, others) : null;
     const B = backgrounds[0];
@@ -792,6 +797,7 @@ export function familyRings(image, fill, outline, backgrounds, others) {
             const v = [r - B[0], g - B[1], b - B[2]];
             let wf;
             let ws;
+            let lighter = false;
             if (planar) {
                 const r1 = v[0] * a1[0] + v[1] * a1[1] + v[2] * a1[2];
                 const r2 = v[0] * a2[0] + v[1] * a2[1] + v[2] * a2[2];
@@ -808,14 +814,20 @@ export function familyRings(image, fill, outline, backgrounds, others) {
                     wf = Math.max(0, k);
                     ws = 1 - Math.max(0, k);
                 }
+                else if (opts.darker && (k - 1) * Math.sqrt(fo[0] * fo[0] + fo[1] * fo[1] + fo[2] * fo[2]) <= CLUSTER_TOL) {
+                    // (the fill's own noise)
+                    wf = 1;
+                    ws = 0;
+                }
                 else {
                     wf = 0;
                     ws = (v[0] * a2[0] + v[1] * a2[1] + v[2] * a2[2]) / m22;
+                    lighter = true;
                 }
             }
             const off = Math.hypot(v[0] - wf * a1[0] - ws * a2[0], v[1] - wf * a1[1] - ws * a2[1], v[2] - wf * a1[2] - ws * a2[2]);
             const span = Math.hypot(wf * a1[0] + ws * a2[0], wf * a1[1] + ws * a2[1], wf * a1[2] + ws * a2[2]);
-            return { wf, ws, on: off <= Math.max(OFF_MIX_ABS, OFF_MIX_REL * span) && wf >= -STROKE_SLACK && ws >= -STROKE_SLACK && wf + ws <= MAX_MIX };
+            return { wf, ws, lighter, on: off <= Math.max(OFF_MIX_ABS, OFF_MIX_REL * span) && wf >= -STROKE_SLACK && ws >= -STROKE_SLACK && wf + ws <= MAX_MIX };
         };
         return { planar, weights };
     };
@@ -850,7 +862,7 @@ export function familyRings(image, fill, outline, backgrounds, others) {
             continue;
         }
         const w = weights(p);
-        if (!w.on) {
+        if (!w.on || (opts.darker && w.lighter)) {
             unknown[p] = 1;
             continue;
         }

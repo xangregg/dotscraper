@@ -1,6 +1,6 @@
 # bench-d3: scatterplots and dot plots drawn by d3 on a canvas
 
-Thirty-five figures drawn by d3 (7.9.0) on an HTML canvas for this project, to benchmark the finding of dots on another
+Thirty-six figures drawn by d3 (7.9.0) on an HTML canvas for this project, to benchmark the finding of dots on another
 renderer's antialiasing and in d3's usual styles: one to six colors, opaque and translucent dots, dots outlined in a
 darker shade or in white, rings, small and large markers, legends and text, gridlines, number formats (thousands
 separators, decimals, SI suffixes, "e" notation, the minus sign U+2212), log scales, turned labels, and fitted
@@ -67,4 +67,5 @@ difference in px, or why the detected ticks can't place the truth. `make.html` o
 | `swarm-box-four` | 330 | 1x | four swarms (category10), r 3.5, box plots over them with a 3 px median and solid whiskers with caps, outliers plain |
 | `swarm-box-dashed` | 460 | 2x | three swarms (Tableau10) of small touching dots, r 2.5, heavy 2 px boxes, a 7 px median, dotted whiskers without caps, outliers outlined 1.5 px in black, no domain lines |
 | `swarm-box-pair` | 160 | 1x | two swarms of dots r 4 overlapping by 1 px, box plots with a 4 px median and long-dashed whiskers with caps, outliers outlined in black |
+| `swarm-box-ringed` | 150 | 1x | three swarms (gray, red, blue) of dots r 7, box plots over them, 7 outliers in 6 px black rings stroked on the dots' edge (the fill shows to 4 px), as R's pch 21 with a heavy line; two of the gray ones touch |
 | `quadrants` | 180 | 1x | negative values, dashed lines through zero across the dots |

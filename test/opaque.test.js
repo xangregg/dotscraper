@@ -952,7 +952,8 @@ test('regression: beeswarm-boxplot, packed red and gray swarms are two families 
     // colormap took gray plus its noise for a scale (one point held 97% of the votes); gray's radius came from the
     // distance transform, 6.2 for 9 (no dot isolated in a packed swarm), and at 8.2–8.7 the fit put two dots in
     // nearly every gray dot
-    const results = extractAll(readImage(BENCH_LOCAL + 'beeswarm-boxplot.png'));
+    const all = extractAll(readImage(BENCH_LOCAL + 'beeswarm-boxplot.png'));
+    const results = all.filter(r => !r.est.familyMeasure.twinOf);
     assert.equal(results.length, 2, results.map(r => `${r.est.style.color.map(Math.round)}`).join('; '));
     const gray = results.find(r => r.est.style.color[0] < 200);
     const red = results.find(r => r.est.style.color[0] > 200);
@@ -963,6 +964,19 @@ test('regression: beeswarm-boxplot, packed red and gray swarms are two families 
     assert.ok(gray.fit.dots.length >= 270 && gray.fit.dots.length <= 310, `${gray.fit.dots.length} gray dots`);
     // 378 since opaque pairs a JPEG's edges doubled are merged (fit.js MERGE_OPAQUE_RADII): the 5 that went were extras
     assert.ok(red.fit.dots.length >= 370 && red.fit.dots.length <= 430, `${red.fit.dots.length} red dots`);
+    // The outliers, in thick black rings, are each family's outlined twin (twins.js); before, the ring and the mask's
+    // margin around it left a few pixels of fill and 18 red and 3 gray were missed. The hand truth has them as
+    // families 4 and 3, placed about 1 px off the rings' centers (3.5 for the gray), within half a radius.
+    const twins = all.filter(r => r.est.familyMeasure.twinOf);
+    assert.equal(twins.length, 2, twins.map(r => `${r.est.style.color.map(Math.round)}`).join('; '));
+    const truth = readTruthJson(BENCH_LOCAL + 'truth/beeswarm-boxplot.json').dots;
+    for (const [fam, n] of [[3, 3], [4, 18]]) {
+        const outliers = truth.filter(t => t.family === fam);
+        const twin = twins.find(r => matchDots(outliers, r.fit.dots, 4.5).pairs.length > 0);
+        assert.ok(twin, `no twin on truth family ${fam}`);
+        assert.equal(matchDots(outliers, twin.fit.dots, 4.5).pairs.length, n, `family ${fam}: ${twin.fit.dots.length} twin dots`);
+        assert.equal(twin.fit.dots.length, n);
+    }
 });
 
 const COMMENT1 = 'comment1-2026-10-22.png';
@@ -1888,5 +1902,7 @@ test('regression: bench-d3 swarm-box-dashed, black box lines and medians drawn o
     const image = readImage(`${D3}swarm-box-dashed.png`);
     const px = truthPixelsByTicks(readTruthCsv(`${D3}swarm-box-dashed.csv`), detectAxes(image));
     const r = laneRow('swarm-box-dashed', px.dots, px.laneCenters, extractAll(image), 0);
-    assert.ok(r.recall >= 0.9 && r.precision >= 0.99, `P ${r.precision} R ${r.recall} (${r.found} found)`);
+    // (0.926: its outliers are outlined twins since twins.js, whose fit starts from the twins found in the image; from
+    // its ring centers alone, one of a cluster of five was missed)
+    assert.ok(r.recall >= 0.925 && r.precision >= 0.99, `P ${r.precision} R ${r.recall} (${r.found} found)`);
 });

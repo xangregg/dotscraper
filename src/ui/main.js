@@ -297,7 +297,7 @@ function familyKind(k) {
         kind = `colored by a scale, α ${fmt(st.alpha, 2)}`;
     }
     else if (est.familyMeasure?.kind === 'opaque' && (st.alpha >= 1 || st.layered)) {
-        kind = est.familyMeasure.stroke || est.familyMeasure.outline ? 'opaque, outlined' : 'opaque';
+        kind = est.familyMeasure.twinOf ? 'opaque, outlined twin' : est.familyMeasure.stroke || est.familyMeasure.outline ? 'opaque, outlined' : 'opaque';
     }
     else if (st.alpha >= 1) {
         kind = 'opaque (α typed)';
@@ -1137,9 +1137,10 @@ async function addPickedFamily(rgb) {
 }
 
 // An opaque family of its own color (not a color scale or the ring path): its outline can be edited
+// (not an outlined twin: measured again by its color it would be its plain family; families.js withTwins)
 function outlineEditable(k) {
     const est = state.families[k]?.estimate;
-    return !!est?.style && !est.scale && est.familyMeasure?.kind === 'opaque';
+    return !!est?.style && !est.scale && est.familyMeasure?.kind === 'opaque' && !est.familyMeasure.twinOf;
 }
 
 // a family's outline in effect, { color, width } (0–255, px), or null
@@ -1198,8 +1199,10 @@ async function remeasureOpaque() {
         // (overtaken, or a new image came meanwhile: these estimates are of nothing shown)
         if (!estimates || families !== state.families)
             return false;
+        // (a plain family keeps leaving its outlined twins' discs to them)
         jobs.forEach(({ j }, i) => {
-            state.families[j].estimate = estimates[i];
+            const ceded = state.families[j].auto.ceded;
+            state.families[j].estimate = ceded ? { ...estimates[i], ceded } : estimates[i];
         });
     }
     state.estimate = state.families[state.current]?.estimate ?? null;

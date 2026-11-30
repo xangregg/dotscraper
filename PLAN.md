@@ -6209,3 +6209,50 @@ midpoint, refined with their neighbors as a birth is, kept if the neighborhood's
 163 (a weak green one), solid-opaque, gradient-opaque, violin-beeswarm, gg-many and autocor1's data 9 extras fewer; but
 gg-overlap R 0.956 → 0.948, autocor1's hand truth, boxdots1 and tiny2 6 real dots fewer, and fits up to 1.5 times as
 long (gg-many). Left as is.
+
+#### beeswarm-boxplot's outliers: outlined twins (2026-11-29)
+
+About half its misses were the box plots' outliers (truth families 3 and 4: 3 gray, 18 red): R's boxplot draws them
+over the beeswarm as pch 21, a black ring stroked on the dot's own edge, here 7 px wide on r 9 with the JPEG's blur,
+so the fill shows to about 5 px. Read as plain dots, the ring is other ink, the mask's margin around it leaves 4 rows
+of fill, and the fit's visibility floor drops them. Treated as a family of their own instead, outlined twins
+(twins.js), fitted by their rings in drawing order as outlined families are; the plain family cedes their discs to them
+(layers.js buildMask's `ceded`, no margin), so no dot is claimed twice.
+
+Found from the image first: fill components of the plain color, 0.2–0.67 of its radius (TWIN_MIN_FILL, TWIN_MAX_FILL;
+the fill's radius from its area), whose circle at that radius is dark (nearer black than half the fill's distance) on
+at least 0.75 of it (TWIN_MIN_INK); two or more, or one with a sibling twin's ring. Measured that way, the ringed
+fills are 0.49–0.52 (beeswarm-boxplot's red), 0.45–0.62 (its gray), 0.51–0.53 (swarm-box-ringed), 0.58–0.60
+(swarm-box-dashed), and swarm-box-oscc's 0.72–0.73, whose thin rings leave the plain fit enough fill to find them as
+plain dots (it does; 0.7 first, too near them). swarm-box-pair's 1 px outlines show no ringed fill at all. On beeswarm-boxplot every outlier scores 1.00 and every other center 0.53 or less. The
+ring image (opaque.js familyRings, black outline) is then read only within 2 radii of them: read everywhere, the gray
+family's ring image took the black crosses and whisker dashes over its swarm as rings, which the openings keep (shorter
+than a ring), and the fit put 12 phantoms on them. Two options of familyRings for it: `reach`, the plain radius past the
+fill (at 4 px, OUTLINE_REACH, only the ring's inner slope showed, and the ring measured 9 px for 12.5); `darker`, where
+page, fill and black lie on one line (gray), pixels lighter than the fill are unknown, not ring (else every plain gray
+dot's rim read as a faint ring), and those within CLUSTER_TOL of it are fill (JPEG noise). The ring's style is measured
+on two isolated twins (outlinesInP's `minRings`), or taken from a sibling twin's when the plain radii agree within 10%
+(outlinesInP's `ring`): bench-d3 swarm-box-ringed's two touching gray outliers left one apart. Limit: some family
+must have two twins apart to measure the ring from; a plot with one outlier per lane, or only touching ones, gets no
+twin (a draft of swarm-box-ringed with one red, one blue and two touching gray outliers found none).
+
+In the app, twins are left out of the opaque families measured again when an outline is edited (by their seed they
+would read as the plain family), and a plain family keeps its `ceded` through it. Checked in the page (check:page,
+beeswarm-boxplot): the fit gives 388, 18, 282 and 3 dots as the bench does; a twin's panel has no outline controls;
+turning the red family's outline on measures the families again with both `ceded` kept and both twins left as they
+were, and after Find dots no plain dot lies on a twin; no console errors. A new bench-d3 figure,
+swarm-box-ringed: three lanes of r 7 dots with box plots, 7 outliers in 6 px rings (fill 4 of 7), one lane gray.
+
+Bench (all else unchanged): beeswarm-boxplot 672 → 691 found, P 0.994 → 0.996, R 0.940 → 0.968 (all 21 outliers: the
+red twin's 18 dots on truth family 4, the gray's 3 on family 3; RMSE 0.26 → 0.43, the hand truth's outliers lying about
+1 px off the rings' centers, the gray 3.5); swarm-box-dashed 426 found as before, RMSE 0.31 → 0.25 (its outliers, 3 px
+rings on r 5.5, are twins now too: 23 in three lanes); swarm-box-ringed new, 150 of 150, P 1.000 (without twins R 0.960;
+with them but no sibling ring R 0.980). swarm-box-oscc's and swarm-box-pair's stay plain. The twin fit starts from the
+twins found in the image (fit.js seeds): from its ring centers alone it missed one of a cluster of five on
+swarm-box-dashed (425), whose joined edges the ring image's openings take for lines under them, as on
+beeswarm-boxplot's stacked outliers. Tests: twins.test.js (a synthetic image of red or gray dots under black crosses and dashes with outlined
+twins; swarm-box-ringed), beeswarm-boxplot's test asks for the two twins on truth families 3 and 4. Mutation checks:
+each of TWIN_MIN_INK, TWIN_MAX_FILL, the reach, `ceded`, the sibling ring, one twin with it, and the seeds (on
+swarm-box-dashed's test, now R ≥ 0.925) fails a test; the reading only near
+twins and `darker` fail only beeswarm-boxplot's (local; without `darker` its gray twin has 4 dots for 3): the clean
+synthetic image shows no phantoms without either.

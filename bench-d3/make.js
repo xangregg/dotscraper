@@ -922,6 +922,21 @@ add('swarm-box-pair', name => {
     return fig;
 });
 
+add('swarm-box-ringed', name => {
+    // outliers in thick black rings stroked on the dots' own edge, as R's pch 21 with a heavy lwd draws them (bench-local
+    // beeswarm-boxplot): the fill shows to 4 px of 7; a gray lane, whose page, fill and black lie on one line
+    const rng = rngFor(name);
+    const names = ['Control', 'Dose A', 'Dose B'];
+    const raw = names.flatMap((g, i) => d3.range([45, 55, 50][i]).map(() => ({ y: heavy(rng, 20 + 4 * i, 4, 0.3, 2.8), group: g })));
+    const fig = figure({ name, width: 720, height: 620, x: { type: 'lanes', names }, y: { domain: extent(raw, 'y') } });
+    axes(fig);
+    swarmBoxes(fig, raw, names, {
+        r: 7, gap: 0.5, colors: ['#9a9a9a', '#e41a1c', '#377eb8'], outlier: { stroke: '#000', width: 6 },
+        box: { half: 34, width: 1.5, median: 4, dash: [5, 3], cap: 12 },
+    });
+    return fig;
+});
+
 add('quadrants', name => {
     const rng = rngFor(name);
     const data = d3.range(180).map(() => {

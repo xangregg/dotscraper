@@ -1289,6 +1289,10 @@ export function localFill(image, len = CLOSE_LEN) {
  *   are (dark ink masked, the same fit asked): small rings in a low-resolution image
  * @param {function({x: number, y: number}): boolean} [opts.inside]  the isolated rings that count: those inside the
  *   plot (a label's 0 or O is a ring too)
+ * @param {number} [opts.minRings]  isolated rings needed (default ISO_MIN): fewer where the rings are known to be dots'
+ *   by other means (twins.js: dark around the fill nearly all the way)
+ * @param {{radius: number, inner: number, blur: number, alpha: number}} [opts.ring]  the ring's style, given (a sibling
+ *   family's, twins.js): no isolated ring is needed, and none is measured
  * @param {number} [opts.blackDirections]  of the openings that tell what is under the rings, when they are black
  *   rings read unmasked (default OPEN_DIRECTIONS, as for every other ring)
  * @param {boolean} [opts.apart]  the isolated rings are measured within STYLE_HALF of themselves, not over their
@@ -1301,9 +1305,9 @@ export function localFill(image, len = CLOSE_LEN) {
  */
 export function outlinesInP(P, width, height, unknown = null, opts = {}) {
     const rings = isolatedRings(P, width, height, opts.thick || opts.wide ? THICK_ISO_FILL : ISO_FILL).filter(c => !opts.inside || opts.inside(c));
-    if (rings.length < ISO_MIN)
+    if (rings.length < (opts.minRings ?? ISO_MIN) && !opts.ring)
         return null;
-    const r0 = upperMedian(rings.map(c => c.r));
+    const r0 = opts.ring?.radius ?? upperMedian(rings.map(c => c.r));
     // the most ring-like of the isolated components, of about one size (droplet1: a glyph at r 15 beside rings of
     // 9.75–10.5)
     const used = rings.slice().sort((a, b) => Math.abs(a.r - r0) - Math.abs(b.r - r0)).slice(0, ISO_MAX)
@@ -1329,9 +1333,11 @@ export function outlinesInP(P, width, height, unknown = null, opts = {}) {
             A[p] = under[p] > MASK_BG || ink[p] || unknown?.[p] ? NaN : (P[p] - under[p]) / (1 - under[p]);
         // (unmasked, the rings are opaque black: αk fitted freely went to 1.26, a thin blurred annulus standing in
         // for a sharp one, and the fit stacked dots to make up the difference)
+        if (opts.ring)
+            return { A, ring: opts.ring };
         const ring = measureRing(A, width, height, used, darkness, opts.apart ? r0 + STYLE_HALF : Infinity);
         const fits = ring.rms <= (opts.thick ? THICK_RING_MAX_RMS * ring.alpha : maskInk ? MAX_RING_RMS : BLACK_RING_MAX_RMS);
-        return ring.alpha >= MIN_RING_ALPHA && fits && ring.rings >= ISO_MIN ? { A, ring } : null;
+        return ring.alpha >= MIN_RING_ALPHA && fits && ring.rings >= (opts.minRings ?? ISO_MIN) ? { A, ring } : null;
     };
     const found = opts.thick ? read(false, null) : black ? read(false) : read(true);
     if (!found)

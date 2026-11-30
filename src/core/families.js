@@ -16,6 +16,7 @@ import { annotationBoxes } from './annotations.js';
 import { median } from './stats.js';
 import { findColormap, rayImage, opaqueImage, colormapCandidate } from './colormap.js';
 import { findOutlines, findHueOutlines, findPaletteOutlines, fillFamilies, outlinesInP, findHollowRings, planeValue } from './outline.js';
+import { outlinedTwins } from './twins.js';
 
 const T_BLACK = 255 * Math.sqrt(3); // t of black from white along the gray line: the outline fit's units
 const OUTLINE_MASK_DILATE = 1; // px around what can't be read (P_bg above outline.js MASK_BG)
@@ -33,6 +34,8 @@ const CORE_MIN_P = 0.08; // a core is at least this dark (pathogen's gridlines, 
 const CORE_MAX_P = 0.8; // … and lighter than ink (outline.js MASK_INK)
 const CORE_RISE = 0.03; // … and above the lower of its two neighbors across it by this much
 const DEFAULT_RADIUS = 5; // px, for the region test when no family has a radius yet
+// a plain family cedes its outlined twins' discs to them: the ring's outer radius and this many blurs (its soft edge)
+const TWIN_CEDE_BLURS = 2;
 // The hue-outline reading (outline.js findHueOutlines, after colormap.js finds opaque fills on a scale) sees outlines
 // darker than each fill; dots of a few discrete fills in one dark stroke look like that too (engagement1: five blues
 // read as a scale fitted by rings found 22 of 49). Families
@@ -489,7 +492,7 @@ export function estimateFamilies(image, opts = {}) {
         first = estimateStyle(work, { family: 0, candidates: merged, jpeg, scan: workScan });
     const separated = familyEstimates(work, workScan, first, layers, jpeg, each);
     const ring = stage('rings');
-    const ringed = withRingFits(work, workScan, withShades(work, workScan, withoutSpeckLevels(withSiblingRadii(work, separated)), layers), ring);
+    const ringed = withTwins(work, workScan, withRingFits(work, workScan, withShades(work, workScan, withoutSpeckLevels(withSiblingRadii(work, separated)), layers), ring), inside);
     // hollow rings of a color no family found has (its fill, outline or stroke)
     const known = ringed.filter(e => e.style).flatMap(e => [e.style.color, e.familyMeasure?.outline, e.familyMeasure?.stroke].filter(Boolean));
     // … and thick-walled ones in a plain opaque family's own color (open circles beside filled ones)
@@ -637,6 +640,83 @@ function withRingFits(work, workScan, kept, ring) {
     });
     ring(kept.length / (kept.length + 1));
     return ringed;
+}
+
+// Plain opaque families' outlined twins (twins.js), each right after its family, which cedes the twins' discs to
+// it (layers.js buildMask masks them): dots of the family drawn again with a thick black outline, fitted by their
+// rings in drawing order. Their color is their fills' (on a JPEG, darker than the plain dots' inside the dark ring).
+//
+// A family whose twins are too few apart to measure their ring takes the ring of a sibling's twins, when the plain
+// families' radii agree within SIBLING_RADIUS_TOL (twins.js TWIN_MIN_RINGS).
+function withTwins(work, workScan, estimates, inside) {
+    const fills = estimates.filter(e => e.style).map(e => e.style.color);
+    const plain = e => {
+        const fam = e.familyMeasure;
+        return fam?.kind === 'opaque' && !fam.outline && !fam.stroke && !fam.pageFill && !e.style?.layered && e.style?.radius > 0;
+    };
+    const find = (e, ring) => outlinedTwins(work, e.style.color, e.style.radius, workScan.pageBackgrounds, fills.filter(c => c !== e.style.color), { inside, ring });
+    const twins = estimates.map(e => (plain(e) ? find(e) : null));
+    estimates.forEach((e, k) => {
+        if (!plain(e) || twins[k])
+            return;
+        const sib = twins.findIndex((t, j) => t && Math.abs(estimates[j].style.radius - e.style.radius) <= SIBLING_RADIUS_TOL * e.style.radius);
+        if (sib >= 0)
+            twins[k] = find(e, twins[sib].reading.ring);
+    });
+    return estimates.flatMap((e, k) => {
+        const twin = twins[k];
+        if (!twin)
+            return [e];
+        const est = twinEstimate(e, twin, work.width, work.height);
+        return [{ ...e, ceded: cededDiscs(twin.centers, est.style, work.width, work.height), notes: [...e.notes, `${twin.centers.length} of these dots are drawn again with a black outline: they are a family of their own, which this family's fit leaves out.`] }, est];
+    });
+}
+
+// An outlined twin's estimate (twins.js), set up as ringEstimate sets up an outlined family: fitted by its rings
+function twinEstimate(plain, twin, width, height) {
+    const { ring, under, D } = twin.reading;
+    const n = width * height;
+    const fitT = new Float32Array(n);
+    const base = new Float32Array(n);
+    for (let p = 0; p < n; p++) {
+        fitT[p] = T_BLACK * twin.P[p];
+        base[p] = T_BLACK * Math.min(under[p], 1);
+    }
+    const rgb = c => c.map(Math.round).join(', ');
+    return {
+        ...plain,
+        familyMeasure: {
+            ...plain.familyMeasure, seed: twin.color, outline: [...twin.outline], twinOf: plain.style.color, dots: twin.centers.length,
+            line: { B: [255, 255, 255], u: [1, 1, 1].map(v => v / Math.sqrt(3)) },
+        },
+        style: {
+            ...plain.style, color: twin.color, alpha: 0, radius: ring.radius, blur: ring.blur,
+            ring: { inner: ring.inner, alpha: ring.alpha },
+            layered: { fillAlpha: 1, ringT: T_BLACK },
+            outline: { color: [...twin.outline], inner: ring.inner },
+        },
+        D, fitT, base, outlineMask: unreadMask(D, width, height),
+        // (the twins found in the image start the fit: in a cluster of them the ring image's openings take the
+        // rings' joined edges for lines under them, and the ring centers alone missed one of five, swarm-box-dashed)
+        seeds: twin.centers.map(({ x, y }) => ({ x, y })),
+        isolated: twin.reading.isolated.map(c => ({ cx: c.x, cy: c.y, r: c.r })),
+        notes: [`The dots of ${rgb(plain.style.color)} drawn again with a thick black outline (${twin.centers.length} found by their rings), fitted by their outlines in drawing order: the fill shows too little inside the outline for the plain family's fit. Ring from ${(ring.inner * ring.radius).toFixed(2)} to ${ring.radius.toFixed(2)} px.`],
+    };
+}
+
+// the pixels within a twin's outer edge (TWIN_CEDE_BLURS blurs past its ring) of each center
+function cededDiscs(centers, style, width, height) {
+    const reach = style.radius + TWIN_CEDE_BLURS * style.blur;
+    const out = new Uint8Array(width * height);
+    for (const c of centers) {
+        for (let y = Math.max(0, Math.floor(c.y - reach)); y < Math.min(height, Math.ceil(c.y + reach)); y++) {
+            for (let x = Math.max(0, Math.floor(c.x - reach)); x < Math.min(width, Math.ceil(c.x + reach)); x++) {
+                if (Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y) <= reach)
+                    out[y * width + x] = 1;
+            }
+        }
+    }
+    return out;
 }
 
 // estimateFamilies' progress: stage(name) reports the stage's label at the share of the whole where it starts, and
