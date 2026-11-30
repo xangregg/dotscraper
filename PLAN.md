@@ -6191,3 +6191,21 @@ more; but song-cents 324 → 354 found, P 0.985 → 0.901 (phantoms by its black
 engagement1 P 1.000 → 0.842, kite1 P 0.926 → 0.828, gg-ellipse P 0.932 → 0.923. Requiring also that the cap end in the
 dot's own edge (the ring 0.5–1.5 px outside the disc mostly not its color) left song-cents at 353 and engagement1 at
 57: their phantoms show a solid cap with an edge too. Nothing in the cap alone tells these apart; left as a limit.
+
+#### swarm-box-pair's 4 extras (2026-11-29)
+
+Matched in 2D against its layout rebuilt by make.js's swarm, all 160 dots are found within r and 4 found are extra,
+each in a cluster of dots that overlap by 1 px:
+- three weak (margins 0.8–1.8 λ, flagged weak; two also hidden): one in the small gap where three dots meet, one 0.9
+  px from a dot half under the whisker, one between two dots by the whisker;
+- one a purple dot (203.3, 290.9) fitted as two, 1.9 and 2.3 px off and 4.2 apart (margin 13 λ).
+Fitted from the truth's places (fitDots' initial), the green family still adds 2 dots (82, objective 89 622 against the
+fit's 89 854 for 82): the canvas's antialiased rims against the model leave residue a dot pays for. The purple keeps 80
+at an objective 2462 (4.8 λ) below the fit's 81; but merged alone, the double costs 3900 more: several dots near it
+are about 2 px off together, a configuration no single move reaches.
+
+Tried, not kept (fit.js straddleMerges): opaque pairs from MERGE_RADII to 1.25 r apart tried as one dot at their
+midpoint, refined with their neighbors as a birth is, kept if the neighborhood's objective falls. swarm-box-pair 164 →
+163 (a weak green one), solid-opaque, gradient-opaque, violin-beeswarm, gg-many and autocor1's data 9 extras fewer; but
+gg-overlap R 0.956 → 0.948, autocor1's hand truth, boxdots1 and tiny2 6 real dots fewer, and fits up to 1.5 times as
+long (gg-many). Left as is.
