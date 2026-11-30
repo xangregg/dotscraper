@@ -21,9 +21,11 @@ import { detectAxes, plotBounds } from '../core/axes.js';
 import { readTickLabels } from '../core/labels.js';
 import { excludedBoxes, familyClips, maskOptions, fitInput, dotFills, scanChoice } from '../core/extract.js';
 import { pageStroke } from '../core/stroke.js';
+import { backgroundColor } from '../core/scan.js';
 import { axisScale, toAxisData, axisResolution, formatData, loadEntries, saveEntries, renderAxis, tickStatus, axisInEffect, readingInEffect, addTick } from './axes-panel.js';
 import { decodeImage, listTestImages, loadTestImage, wireImageInput } from './input.js';
 import { createView, MARK_COLORS } from './view.js';
+import { drawSwatch } from './swatch.js';
 import {
     countOverlay, maskOverlay, classOverlay, residualOverlay, rgbOverlay, cssColor,
     COUNT_MAX_SHOWN, CLASS_COLORS, OFF_LINE_COLOR, MASK_TINT, RESIDUAL_FULL, RESIDUAL_DARKER, RESIDUAL_LIGHTER, RESIDUAL_MASKED,
@@ -40,6 +42,11 @@ const SCALE_CAPTION = {
     outline: 'image with the fill colors projected out (rings and their occlusion), model of the ring alone',
 };
 const EXTRAPOLATED_SWATCHES = 3; // level swatches shown beyond the measured ones
+// where an outlined dot's colors are read for its swatch (isolatedMedian): its fill within this × the fill's radius,
+// its ring this share of the ring's width in from either side
+const FILL_SAMPLE = 0.6; // × the fill's radius
+const RING_SAMPLE = 0.25; // × the ring's width
+const GRAY_RING_TOL = 12; // 0–255, the most a gray ring's channels differ
 const REMOVE_HIT_RADII = 1; // × r: Remove takes the nearest dot of the selected family within this of the click
 const UNDO_DEPTH = 100; // edits kept for Undo
 // An added dot settles where the image has one, no farther than this from the click: the pointer's precision, which
@@ -308,26 +315,75 @@ function familyKind(k) {
     return `${kind}, r ${st.radius ? st.radius.toFixed(1) : '?'}`;
 }
 
-// The swatch for a family in the list: its color, its fill colors side by side, or a hatch when its dots vary
+// the page's color: the image's most common one (scan.js backgroundColor), once per image
+const pageColors = new WeakMap();
+function pageColor(image) {
+    if (!pageColors.has(image))
+        pageColors.set(image, backgroundColor(image).color);
+    return pageColors.get(image);
+}
+
+// The per-channel median, 0–255, of the pixels whose centers lie from r0 to r1 × the radius from the isolated dots'
+// centers, or null when there are none: a fitted-by-rings family's fill or ring color as seen, which its estimate
+// doesn't keep (the fit projects the fills out)
+function isolatedMedian(est, r0, r1) {
+    const { width, height, data } = state.work;
+    const values = [[], [], []];
+    for (const { cx, cy, r } of est.isolated ?? []) {
+        for (let y = Math.max(0, Math.floor(cy - r1 * r)); y < Math.min(height, Math.ceil(cy + r1 * r)); y++) {
+            for (let x = Math.max(0, Math.floor(cx - r1 * r)); x < Math.min(width, Math.ceil(cx + r1 * r)); x++) {
+                const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+                if (d < r0 * r || d > r1 * r)
+                    continue;
+                for (let ch = 0; ch < 3; ch++)
+                    values[ch].push(data[4 * (y * width + x) + ch]);
+            }
+        }
+    }
+    if (!values[0].length)
+        return null;
+    return values.map(v => v.sort((a, b) => a - b)[Math.floor(v.length / 2)]);
+}
+
+// The ring of a family fitted by its rings (outline.js), as its swatch draws it over the fill: hollow, in its own
+// color; gray where the isolated rings are (bench1 solid-graystroke: 170, white 34% of the way to black), as seen,
+// opaque; otherwise each fill darkened toward black by the ring's α (bench-d3 stroke-darker: d3's darker strokes)
+function ringOf(est, style, color) {
+    const alpha = style.ring.alpha;
+    if (est.candidates?.[0]?.hollow)
+        return { color, alpha };
+    const inner = style.ring.inner;
+    const seen = isolatedMedian(est, inner + RING_SAMPLE * (1 - inner), 1 - RING_SAMPLE * (1 - inner));
+    if (seen && Math.max(...seen) - Math.min(...seen) <= GRAY_RING_TOL)
+        return { color: seen, alpha: 1 };
+    return { color: [0, 0, 0], alpha };
+}
+
+// The swatch for a family in the list: one of its dots as the model draws it (swatch.js), in its color, its fill
+// colors in sectors, or hatched when its dots' colors vary; the tooltip gives the colors and the measured size
 function paintSwatch(el, k) {
     const est = state.families[k].estimate;
-    el.className = 'swatch';
-    el.style.background = '';
-    if (est.fillFamilies) {
-        const n = est.fillFamilies.length;
-        el.style.background = `linear-gradient(90deg, ${est.fillFamilies.map((c, i) => `${cssColor(c)} ${100 * i / n}% ${100 * (i + 1) / n}%`).join(', ')})`;
-        el.title = `fill colors ${est.fillFamilies.map(hex).join(', ')}`;
-        return;
-    }
     const c = colorOf(k);
-    if (c) {
-        el.style.background = cssColor(c);
-        el.title = `${c.map(Math.round).join(', ')}`;
-    }
-    else {
-        el.classList.add('varies');
-        el.title = 'colors vary by dot';
-    }
+    const style = styleOf(k) ?? { color: c ?? [128, 128, 128], alpha: 1, radius: null };
+    const hollow = !!est.candidates?.[0]?.hollow;
+    const one = est.candidates?.[0]?.oneColor ? isolatedMedian(est, 0, FILL_SAMPLE * (style.ring?.inner ?? 1)) : null;
+    const fill = est.fillFamilies?.length ? est.fillFamilies : one ? [one] : hollow ? 'none' : est.scale || !c ? 'hatch' : 'own';
+    const ring = style.layered && !style.outline ? ringOf(est, style, c) : null;
+    el.className = 'swatch';
+    // An opaque family's background is what its dots mostly touch (beeswarm-boxplot's packed reds: a pink mix of
+    // their own edges), and its level table, [that, its color], would paint the swatch with it; an opaque dot looks
+    // alike on anything, so it is drawn on the page, as is one fitted by its rings (its fill drawn at its own alpha).
+    // A translucent one shows its own background through it: its own.
+    const opaque = style.alpha >= 1 && !est.scale;
+    const background = opaque || style.layered || !est.background ? pageColor(state.work) : est.background.color;
+    const drawn = drawSwatch(el, { background, style: opaque ? { ...style, levels: undefined } : style, fill, ring, render: renderModel });
+    const colors = est.fillFamilies?.length ? `fill colors ${est.fillFamilies.map(hex).join(', ')}`
+        : one ? `fill ${one.join(', ')} (the isolated dots' centers)`
+        : fill === 'hatch' ? 'colors vary by dot' : c.map(Math.round).join(', ');
+    const r = style.radius;
+    const size = !r ? `radius unknown, drawn at ${drawn} px`
+        : `r ${r.toFixed(1)} px${Math.abs(drawn - r) > 0.05 ? ` (drawn at ${drawn.toFixed(1)})` : ''}, blur σ ${(style.blur ?? 0).toFixed(2)} px`;
+    el.title = `${colors}; ${size}`;
 }
 
 /** An axis ('x' or 'y') with the ticks in effect: the detected ones, or the user's (axes-panel.js axisInEffect). */
@@ -820,7 +876,7 @@ function renderFamilies() {
             li.classList.toggle('off', !f.enabled);
             renderFitControls();
         });
-        const sw = document.createElement('span');
+        const sw = document.createElement('canvas');
         paintSwatch(sw, k);
         const name = document.createElement('span');
         name.className = 'name';

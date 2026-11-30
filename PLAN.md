@@ -1449,8 +1449,8 @@ failures (radius unknown, no family, category ticks not paired).
   value). A field's own message of the moment (radius needed, α of outlined dots) replaces its label's.
   Overlap levels, full color, levels, fit, isolated count, the notes and the isolated dot vs. model are in a
   **Details** subsection, closed by default, whose summary says how many notes it holds.
-- Dot families are a list with a checkbox each (Find dots fits the checked ones), a swatch (the fill colors side
-  by side, or a hatch when the dots vary in color), and their dot counts once fitted. Selecting one shows its
+- Dot families are a list with a checkbox each (Find dots fits the checked ones), a swatch (one dot as the model
+  draws it, since 2026-11-30: see the end), and their dot counts once fitted. Selecting one shows its
   style and overlays and no longer throws the fit away (it did). **+ Add family by color** adds a picked color as a
   family of its own instead of replacing the list. The level swatches are labeled "Overlap levels" 1, 2, 3, … with
   a tooltip; outlined and color-scale families hide the levels rows and the α box, whose values are internal.
@@ -6295,3 +6295,30 @@ at 5 jobs (beeswarm-boxplot 144 → 133 s, gradient-dots-stroke 45 → 36, cells
 masked strip ends after two rounds with all 10 dots (before: six, the last birth placing it); with the radius 1 px
 small, the second fit's candidates include it. Mutation checks: without the repeat test or without the seeds, each
 fails its test.
+
+#### Family swatches drawn as one of their dots (2026-11-30)
+
+The list's swatch was a square of the family's color. It is now one of its dots on the page, drawn by the app's
+own model (src/ui/swatch.js, through main.js renderModel) at the family's radius, α, blur and outline, in a 22 px
+square. The radius is clamped to 3–8 px (blur scaled with it, at most 1 px; an outline is a share of the radius);
+the tooltip gives the color, the measured radius, the radius drawn when clamped, and σ.
+
+- Background: an opaque family's own background is what its dots mostly touch (beeswarm-boxplot's packed reds: 251,
+  195, 195, a mix of their edges) and its level table starts there, so the first swatches were pink squares. Opaque
+  and ring-fitted families are drawn on the page's most common color, without the table; a translucent one on its
+  own background, through which it shows.
+- Fill colors listed (outlined dots of a few fills, a palette's colors after the fit) are as seen, so they are
+  drawn opaque, in equal sectors clockwise from the top; colors that vary by dot (a scale, a palette before the fit)
+  are light gray stripes at the family's α; hollow rings have no fill.
+- Ring-fitted families keep no fill or ring color (the fit projects the fills out). A family of one fill color has
+  it read from the image at the isolated dots' centers (bench1 solid-graystroke: 106, 255, 107). The ring's α can't
+  say whether the outline is gray or a darker shade of each fill (solid-graystroke's are gray, 170; bench-d3
+  stroke-darker's are the fill darkened, 185, 109, 79 around 252, 141, 98; both are plane fills), so the ring is
+  read there too: gray (channels within 12) is drawn in that gray, opaque; otherwise each fill darkened toward
+  black by α. The hatch was 128 gray at first, which at pathogen-trade-time-scatter's fill α 0.74 matched its 155
+  ring; now 190.
+
+Checked in the app on beeswarm-boxplot (plain and twin), dog-ages, song-cents (hollow), wages2025 (before and after
+the fit: 22 sectors), pathogen-trade-time-scatter, bench1 solid- and group-graystroke, bench-d3 stroke-darker,
+fill-alpha-stroke, hollow, tiny (r 1.5 drawn at 3), groups6 and swarm-box-ringed; check:page clean in light and dark.
+No core change, so no test or bench change.

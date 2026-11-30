@@ -502,6 +502,12 @@ dd {
     border-radius: 3px;
 }
 
+/* a family's: one of its dots on the image's background (swatch.js draws it at SWATCH_SIZE) */
+.family-list .swatch {
+    width: 22px;
+    height: 22px;
+}
+
 /* extrapolated or inferred: the border says so, the color stays exact (an opacity blended the panel into it, and
    dog-ages' levels 6–8 showed lighter than level 5) */
 #style-c .swatch {
