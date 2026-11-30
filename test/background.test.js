@@ -373,3 +373,51 @@ test('regression: in a gray theme, a black dot across a gray band\'s edge is div
     }
     assert.equal(gray, 0, 'core pixels of the dots across the edge left gray');
 });
+
+// Opaque blue dots r 5 in rows over or under a black bar 20 px tall: drawn over (a box plot's median line), only the
+// dots beside it show, cut by its edges; drawn under (a band, a box), the dots on it are whole and bite into it.
+function barAndDots(barOver) {
+    const width = 240;
+    const height = 120;
+    const bar = [20, 50, 220, 70]; // x0, y0, x1, y1
+    const blue = [78, 121, 167];
+    const points = [];
+    if (barOver) {
+        // rows of touching dots across the bar, as a packed swarm
+        for (let y = 35; y <= 85; y += 10) {
+            for (let x = 40; x <= 200; x += 10)
+                points.push({ x, y });
+        }
+    }
+    else {
+        // dots apart on the bar, and some beside it
+        for (const y of [30, 60, 90]) {
+            for (let x = 40; x <= 200; x += 16)
+                points.push({ x, y });
+        }
+    }
+    const paint = im => {
+        for (let y = bar[1]; y < bar[3]; y++) {
+            for (let x = bar[0]; x < bar[2]; x++)
+                im.data.fill(0, 3 * (y * width + x), 3 * (y * width + x) + 3);
+        }
+        return im;
+    };
+    const model = createDotModel(barOver ? solidImage(width, height, WHITE) : paint(solidImage(width, height, WHITE)), { color: blue, alpha: 1, radius: 5 });
+    model.addAll(points);
+    const im = barOver ? paint(model.image) : model.image;
+    const rgba = toRgba(im);
+    const image = { ...rgba, data: Uint8ClampedArray.from(rgba.data, v => Math.round(v)) };
+    return backgroundRegions(image, WHITE, [{ color: blue, alpha: 1 }], flatMask(image), 5).regions;
+}
+
+test('regression: an opaque bar drawn over opaque dots is not a region under them; one drawn under them is (swarm-box-dashed\'s medians)', () => {
+    // the dots' votes say "under" either way: an opaque dot shows its own color over the bar or beside it. Read as under,
+    // the medians and box lines over swarm-box-dashed's dots were expected to show the dots crossing them (R 0.680)
+    const over = barAndDots(true);
+    assert.equal(over.length, 1, 'the bar is a region');
+    assert.notEqual(over[0].mode, 'under');
+    const under = barAndDots(false);
+    assert.equal(under.length, 1, 'the bar is a region');
+    assert.equal(under[0].mode, 'under');
+});

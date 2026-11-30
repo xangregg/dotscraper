@@ -73,6 +73,17 @@ const RECT_TOL = 2; // px
 const RECT_MAX_GAP = 3; // × the shared extent
 const RECT_MIN_PIXELS = 10; // pieces smaller than this are ignored
 const RECT_COLOR_TOL = 3; // 0–255 units (RGB distance) from the box's color
+// An opaque family's dots show their own color whether a region lies under them or opaque marks of its color are drawn
+// over them, so their votes say "under" either way (swarm-box-dashed: black box lines and 14 px medians drawn over
+// the dots, 1480 votes under, none over; read as under, a dot crossing them was expected to show, and the fit left
+// a third of the dots out). A region under the dots is bitten by them: dot pixels lie inside it, with its own pixels
+// on all four sides within BITE_REACH_RADII dot radii (+ BITE_REACH_PAD px); marks over the dots cut them from one
+// side. With fewer than BITE_MIN_DOTS dot areas of such pixels, a region under opaque families only is unknown, and
+// masked (dashed: 3 px, oscc 0; regions under opaque dots on the bench: 564 to 26942, mpo's boxes 3129)
+const BITE_REACH_RADII = 2;
+const BITE_REACH_PAD = 2; // px
+const BITE_COLOR_TOL = 30; // 0–255 units (RGB distance) from an opaque family's color: its dots' pixels
+const BITE_MIN_DOTS = 0.5;
 const S_BIN = 0.02; // histogram bin for the overlay's s
 const S_MAX = 0.95; // an "overlay" that keeps more than this of what's under it isn't one (nicest language's white
                     // page read as one with s = 1)
@@ -239,6 +250,12 @@ export function backgroundRegions(image, B, families, flat, radius, opts = {}) {
         }
     });
     const regions = colors.map((c, i) => ({ ...regionMode(image, B, c, families, flat, label, i + 1, !!opts.page), ...(isBox[i] ? { box: true } : {}) }));
+    if (families.length && families.every(f => f.alpha >= 1)) {
+        regions.forEach((r, i) => {
+            if (r.mode === 'under' && !isBox[i] && bitten(image, families, body, near, i + 1, radius) < BITE_MIN_DOTS * Math.PI * radius * radius)
+                regions[i] = { ...r, mode: 'unknown' };
+        });
+    }
     if (!stacks.length) {
         regions.forEach((r, i) => {
             if (r.mode === 'over')
@@ -430,6 +447,35 @@ function stackedRegions(image, B, colors, flat) {
         out.push({ top: i, bottom: j, color, s: dot(sub(color, top), d) / dd });
     }));
     return out;
+}
+
+// The pixels of opaque families' dots that region k's body (`body` where `near` is k) encloses: its own pixels on all
+// four sides within BITE_REACH_RADII radii (+ BITE_REACH_PAD px). O(pixels · reach).
+function bitten(image, families, body, near, k, radius) {
+    const { width, height, data } = image;
+    const reach = Math.round(BITE_REACH_RADII * radius + BITE_REACH_PAD);
+    const own = p => body[p] && near[p] === k;
+    const hits = (x, y, dx, dy) => {
+        for (let j = 1; j <= reach; j++) {
+            const xx = x + j * dx;
+            const yy = y + j * dy;
+            if (xx < 0 || yy < 0 || xx >= width || yy >= height)
+                return false;
+            if (own(yy * width + xx))
+                return true;
+        }
+        return false;
+    };
+    let count = 0;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const p = y * width + x;
+            const c = [data[4 * p], data[4 * p + 1], data[4 * p + 2]];
+            if (families.some(f => colorDistance(c, f.color) <= BITE_COLOR_TOL) && hits(x, y, 1, 0) && hits(x, y, -1, 0) && hits(x, y, 0, 1) && hits(x, y, 0, -1))
+                count++;
+        }
+    }
+    return count;
 }
 
 // over or under, from the flat pixels inside the region that a dot shows in: which direction their offsets from B₂

@@ -6149,7 +6149,30 @@ R 0.818 → 1.000 (East's orange, read at r 4.33 for 3.5 before: its transform's
 it, the downward scan found 13 strong at 3.86, and the sibling stage measured it at the others' 3.56). Synthetic swarms
 in make.js's layout (two colors, 80 dots each, r 4, seeds 1–3): overlaps 0 and 0.5 as before; at overlap 1, seed 2's
 purple and seed 3's green are found now (3.75, 4.0), seed 3's purple is still missed. swarm-box-dashed is unchanged:
-its misses inside the boxes have another cause, not looked into. Tests: a synthetic swarm overlapping by 1 px (its green
+its misses inside the boxes have another cause (the next entry). Tests: a synthetic swarm overlapping by 1 px (its green
 found at r 4 ± 0.25; nothing before), swarm-box-pair (two families at r 4), and grader1 and protrusion3 with no opaque
 family (fails without the onset rule). Not covered by a test: the packed-only rule in isDotFamily alone (the onset rule
 already keeps both texts out).
+
+#### Opaque marks over opaque dots read as a region under them (2026-11-29)
+
+swarm-box-dashed missed about 45 dots per lane, and its fit left clear dots out everywhere near the boxes (lane
+scoring by y puts the misses where rows are densest). The black of its box lines and 14 px medians (at 2x) was a
+region under the dots (background.js: 17 356 px, 1480 votes "under", none "over"), so its pixels were background:
+a dot crossing a line was expected to show over it, and the fit kept dots off the lines (oscc's black too, 440 to 0,
+with no effect there). An opaque family's dots show their own color over a region or beside opaque marks drawn over
+them, so its votes say "under" either way; translucent dots' votes do tell.
+
+Now (background.js bitten): a region read as under opaque families only (not a box under them, boxBand) must be
+bitten by their dots: at least BITE_MIN_DOTS (0.5) dot areas of pixels within BITE_COLOR_TOL (30) of a family's color
+with the region's own body on all four sides within BITE_REACH_RADII (2) radii + BITE_REACH_PAD (2) px. Marks drawn
+over the dots cut them from one side. Otherwise the region is unknown and masked. Measured over every bench image's
+regions under opaque families only: dashed 3 px, oscc 0; real ones 564 (gait) to 26 942 (crimson), mpo's boxes 3129,
+gg-ellipse's 1399–1733; three others also below (engagement1's blue 0, violin-beeswarm's 253 gray 6, oxygen's white 0),
+whose rows don't change. A hack masking every near-black region first gave the same: only dashed changed.
+
+Bench (all else unchanged): swarm-box-dashed 316 → 426 found, P 0.991 → 1.000, R 0.680 → 0.926. The 34 missed show less
+than a third of their discs (their x rebuilt by make.js's swarm from the CSV's y; most wholly under the medians): a
+limit. Tests: an opaque bar over packed opaque dots is not a region under them, and one under spaced dots is (each
+(the first half fails without bitten, the second with every such region unknown); swarm-box-dashed R ≥ 0.9 (fails
+without bitten).

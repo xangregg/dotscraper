@@ -1881,3 +1881,12 @@ test('regression: the downward radius scan takes no text (grader1\'s gray, protr
         assert.deepEqual(fams.map(f => f.seed.map(Math.round)), [], file);
     }
 });
+
+test('regression: bench-d3 swarm-box-dashed, black box lines and medians drawn over three swarms are masked, not read as under them', { skip: !existsSync(`${D3}swarm-box-dashed.png`) && 'bench-d3 absent' }, () => {
+    // before: the black read as a region under the dots (background.js), R 0.680; the 34 missed now show less than a
+    // third of their discs, most wholly under the 14 px medians
+    const image = readImage(`${D3}swarm-box-dashed.png`);
+    const px = truthPixelsByTicks(readTruthCsv(`${D3}swarm-box-dashed.csv`), detectAxes(image));
+    const r = laneRow('swarm-box-dashed', px.dots, px.laneCenters, extractAll(image), 0);
+    assert.ok(r.recall >= 0.9 && r.precision >= 0.99, `P ${r.precision} R ${r.recall} (${r.found} found)`);
+});
