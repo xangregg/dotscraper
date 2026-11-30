@@ -6176,3 +6176,18 @@ than a third of their discs (their x rebuilt by make.js's swarm from the CSV's y
 limit. Tests: an opaque bar over packed opaque dots is not a region under them, and one under spaced dots is (each
 (the first half fails without bitten, the second with every such region unknown); swarm-box-dashed R ≥ 0.9 (fails
 without bitten).
+
+#### swarm-box-oscc: the dots under the medians, a limit (2026-11-29)
+
+Its 9 misses (R 0.987) are dots centered under the box plots' medians, 10 px wide at 2x, r 6 (their x rebuilt by
+make.js's swarm): 85–100% of each disc hidden. The five gray ones show at most a 1 px cap in the line's antialiased
+edge (rows 852 and 863: 160–191), masked as the line's; the four red ones 4–9 unmasked pixels, 0–8 of them solid red,
+3.5–8% of the disc, under the fit's MIN_VISIBLE_OPAQUE (0.15).
+
+Tried, not kept (fit.js): keeping an opaque dot below that floor when at least 5% of it is seen and what is seen is a
+solid cap (at least 5 pixels at FILL_LEVEL, half of those seen). oscc 691 → 694 (3 red found), swarm-box-dashed R 0.926
+→ 0.939, beeswarm-boxplot R 0.940 → 0.965 (P 0.994 → 0.979, RMSE 0.26 → 0.48), aerobic, phase1 and delta1 a dot or a few
+more; but song-cents 324 → 354 found, P 0.985 → 0.901 (phantoms by its black lines among its white-stroked dots),
+engagement1 P 1.000 → 0.842, kite1 P 0.926 → 0.828, gg-ellipse P 0.932 → 0.923. Requiring also that the cap end in the
+dot's own edge (the ring 0.5–1.5 px outside the disc mostly not its color) left song-cents at 353 and engagement1 at
+57: their phantoms show a solid cap with an edge too. Nothing in the cap alone tells these apart; left as a limit.
