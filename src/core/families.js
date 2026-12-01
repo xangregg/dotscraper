@@ -44,6 +44,13 @@ const TWIN_CEDE_BLURS = 2;
 const PER_FAMILY_MIN = 2;
 const PER_FAMILY_INK_SHARE = 0.6;
 const INK_MIN_CHROMA = 40; // 0–255, max − min channel: colored ink, not the page, text or a dark stroke
+// A gray can be an outlined palette's fill when it is this far from black, the color its rings are read toward
+// (mitochondria: gray fills at 191 beside blue, red and yellow in black rings; the black of text and rings, 20, isn't),
+// and farther than FILL_TOL from the page (a gray near it is the rims' antialiasing)
+const PALETTE_GRAY_MIN = 100; // 0–255 units (RGB distance from black)
+// Stroked families found one at a time give way to the palette's reading when they are fewer than this share of its
+// fills (mitochondria: blue alone, 6 strong centers in its packed swarm, of four fills; red and yellow 2 and 1)
+const PALETTE_MIN_FOUND_SHARE = 0.5;
 const FILL_TOL = 40; // 0–255 units (RGB distance) from a fill's color
 // One translucent family over two backgrounds looks like two opaque families when it has too few overlaps to show
 // its levels (bench1 ellipse: orange on white and orange on lavender). Its colors there differ by q·(B − B₂), with
@@ -251,15 +258,19 @@ function ringCores(P, width, height, select) {
 }
 
 // Outlined dots of a few fill colors that share no plane (outline.js findPaletteOutlines), or null: the fills that
-// could be are the image's colored clusters (its grays and its black are text, lines and the outlines themselves)
-// that aren't thin as a whole (healer: blue dots, 0, 0, 245, with rims in a darker blue, 6, 6, 195, which made a
-// second fill color of two dots)
-function paletteEstimate(scan, background, inside) {
+// could be are the image's colored clusters (its black is text, lines and the outlines themselves) that aren't thin
+// as a whole (healer: blue dots, 0, 0, 245, with rims in a darker blue, 6, 6, 195, which made a second fill color of
+// two dots). With `grays`, beside two colored fills a gray far enough from black is one too (text's antialiasing grays
+// are thin). Only when stroked families were found: in images read by the palette from the start, the thick grays
+// were other things (culicine 59 -> 54 found, P 1.000 -> 0.944; grapes 64 -> 63).
+function paletteEstimate(scan, background, inside, grays = false) {
     const { image } = scan;
-    const fills = colorClusters(image, [background.color]).map(c => c.color)
-        .filter(c => Math.max(...c) - Math.min(...c) >= INK_MIN_CHROMA && !isThin(scan, c));
-    if (fills.length < 2)
+    const thick = colorClusters(image, [background.color]).map(c => c.color).filter(c => !isThin(scan, c));
+    const colored = thick.filter(c => Math.max(...c) - Math.min(...c) >= INK_MIN_CHROMA);
+    if (colored.length < 2)
         return null;
+    const gray = c => Math.hypot(...c) >= PALETTE_GRAY_MIN && colorDistance(c, background.color) > FILL_TOL;
+    const fills = grays ? thick.filter(c => colored.includes(c) || gray(c)) : colored;
     // A legend's markers are no dots (the fit masks them) and may be drawn otherwise (grapes: outlined 2.8 px wide,
     // its dots 2: seven of its twelve isolated rings, and no one ring fitted them all). The legend is read at the
     // first ring's radius.
@@ -472,6 +483,15 @@ export function estimateFamilies(image, opts = {}) {
     if (scaled.estimate)
         return settled([scaled.estimate]);
     let first = scaled.first ?? estimateStyle(image, { jpeg, scan, onProgress: stage('colors') });
+    // Stroked or outlined fills in packed swarms are one blob each as a union of discs, and only the swarms whose rim shows enough
+    // arcs pass as families; read by their rings in drawing order, every fill shows
+    if (first.candidates.some(c => c.stroke || c.outline)) {
+        // (on the page: an outlined family's own background can be its outline's color)
+        const palette = paletteEstimate(scan, backgroundColor(image), inside, true);
+        const found = palette?.fillFamilies.filter(f => first.candidates.some(c => colorDistance(c.seed, f) <= FILL_TOL)).length;
+        if (palette && found < PALETTE_MIN_FOUND_SHARE * palette.fillFamilies.length)
+            return settled([palette]);
+    }
     if (!first.candidates.length) {
         const palette = paletteEstimate(scan, first.background, inside);
         if (palette)

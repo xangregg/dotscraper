@@ -7,10 +7,10 @@ import { estimateFamilies } from '../src/core/families.js';
 import { matchDots } from '../src/core/metrics.js';
 import { createRng } from '../src/core/rng.js';
 import { readImage } from '../tools/png.mjs';
-import { readTruthCsv, truthPixels, truthPixelsByTicks } from '../tools/truth-csv.mjs';
+import { readTruthCsv, truthPixels, truthPixelsByTicks, laneCentersFromDots } from '../tools/truth-csv.mjs';
 import { detectAxes } from '../src/core/axes.js';
 import { extractAll } from '../src/core/extract.js';
-import { jitterRow, groupRow } from '../tools/bench.mjs';
+import { jitterRow, groupRow, laneRow } from '../tools/bench.mjs';
 import { refitNear } from '../src/core/fit.js';
 
 const WHITE = [255, 255, 255];
@@ -859,4 +859,79 @@ test('outlined dots of six fill colors off any plane, with a legend outlined hea
         const t = dots.reduce((a, b) => (Math.hypot(b.x - d.x, b.y - d.y) < Math.hypot(a.x - d.x, a.y - d.y) ? b : a));
         assert.ok(Math.hypot(...DRAWN[t.k].map((v, ch) => v - d.color[ch])) < 12, `dot at ${d.x.toFixed(1)}, ${d.y.toFixed(1)} read as ${d.color.map(Math.round)}`);
     }
+});
+
+// Packed swarms of four fills in thin dark rings, one lane per fill (mitochondria's colors, its gray among them). Each
+// swarm is one blob as a union of discs; the loose lane passes as an outlined family on its own, the packed ones don't.
+const SWARM_FILLS = [[191, 189, 189], [83, 105, 177], [209, 85, 68], [234, 176, 82]];
+const SWARM_RING = 1.6; // px
+const SWARM_INK = 20; // 0–255, the rings' gray
+
+function swarmImage(loose) {
+    const rng = createRng(5);
+    const dots = [];
+    SWARM_FILLS.forEach((_, k) => {
+        const cx = 80 + 130 * k;
+        const spread = k === loose ? 1.6 : 1;
+        // rows 1.1 r apart, dots 1.3 r apart along each, widest a third of the way up
+        for (let row = 0; row < (k === loose ? 12 : 18); row++) {
+            const y = 330 - row * 1.1 * PR * spread + (rng.uniform() - 0.5) * 3;
+            const n = Math.max(1, Math.round(4 - Math.abs(row - 6) / 3));
+            for (let i = 0; i < n; i++)
+                dots.push({ x: cx + (i - (n - 1) / 2) * 1.3 * PR * spread + (rng.uniform() - 0.5) * 4, y, k });
+        }
+        dots.push({ x: cx + 5, y: 60.5, k });
+    });
+    for (let i = dots.length - 1; i > 0; i--) {
+        const j = Math.floor(rng.uniform() * (i + 1));
+        [dots[i], dots[j]] = [dots[j], dots[i]];
+    }
+    const img = new Float32Array(3 * PW * PH).fill(255);
+    for (const d of dots) {
+        const c = SWARM_FILLS[d.k];
+        for (let y = Math.floor(d.y - PR - 1); y <= d.y + PR + 1; y++) {
+            for (let x = Math.floor(d.x - PR - 1); x <= d.x + PR + 1; x++) {
+                const mf = pixelCoverage(d.x, d.y, PR - SWARM_RING / 2, x, y);
+                const mr = pixelCoverage(d.x, d.y, PR, x, y) - pixelCoverage(d.x, d.y, PR - SWARM_RING, x, y);
+                for (let ch = 0; ch < 3; ch++) {
+                    const p = 3 * (y * PW + x) + ch;
+                    img[p] = (1 - mr) * (img[p] + mf * (c[ch] - img[p])) + mr * SWARM_INK;
+                }
+            }
+        }
+    }
+    const data = new Uint8ClampedArray(4 * PW * PH);
+    for (let p = 0; p < PW * PH; p++) {
+        for (let ch = 0; ch < 3; ch++)
+            data[4 * p + ch] = Math.round(img[3 * p + ch]);
+        data[4 * p + 3] = 255;
+    }
+    return { image: { width: PW, height: PH, data }, dots };
+}
+
+test('packed swarms of four fills in dark rings, one loose enough to pass alone: read by their rings, gray among the fills', () => {
+    // before: the loose blue swarm alone was a family, 37 dots of 172 (R 0.215)
+    for (const loose of [1, 0]) {
+        const { image, dots } = swarmImage(loose);
+        const { estimates } = estimateFamilies(image);
+        assert.equal(estimates.length, 1);
+        assert.equal(estimates[0].scale, 'outline', estimates[0].notes?.join(' '));
+        assert.ok(estimates[0].fillFamilies.some(c => Math.abs(c[0] - 190) <= 3 && Math.abs(c[2] - 188) <= 3), `fills ${JSON.stringify(estimates[0].fillFamilies)}`);
+        const found = extractAll(image).flatMap(r => r.fit.dots);
+        const m = matchDots(dots, found, PR / 2);
+        assert.ok(m.recall >= 0.83 && m.precision >= 0.97, `loose lane ${loose}: P ${m.precision} R ${m.recall} (${found.length} found of ${dots.length})`);
+    }
+});
+
+const NATURE = new URL('../bench-nature/', import.meta.url).pathname;
+const MITO = 'mitocohondria-10.1038-s41586-026-10956-z';
+
+test('regression: mitochondria, packed swarms of four fills in thin black rings', { skip: !existsSync(`${NATURE}${MITO}.png`) && 'bench-nature mitochondria absent' }, () => {
+    // before: blue alone passed, as a stroked family (6 strong centers), 97 dots of 473
+    const image = readImage(`${NATURE}${MITO}.png`);
+    const px = truthPixelsByTicks(readTruthCsv(`${NATURE}${MITO}.csv`), detectAxes(image));
+    const results = extractAll(image);
+    const lanes = laneCentersFromDots(results.flatMap(r => r.fit.dots.map(d => d.x)), 4);
+    const r = laneRow('mitochondria', px.dots, lanes, results, 0);
+    assert.ok(r.precision >= 0.95 && r.recall >= 0.9, `P ${r.precision} R ${r.recall} (${r.found} found)`);
 });

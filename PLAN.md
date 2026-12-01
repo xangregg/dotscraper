@@ -6371,3 +6371,40 @@ Left:
 - The truth sits 2.1 px above the drawn dots: lane 1's isolated dots 2.12 ± 0.18 px over y 352–702, the fit
   agreeing with their pixel edges (899.2, 475.17 by edges, 899.4, 475.1 fitted, truth 473.14) and the ticks with
   theirs (205.9 and 717.6). A constant offset of 0.004 data units in the scrape; it's most of the 2.12 px RMSE.
+
+#### mitochondria: packed swarms of outlined fills, read by their rings (2026-12-01)
+
+bench-nature/mitochondria (local): four lanes of packed beeswarms, gray (191, 189, 189), blue (83, 105, 177), red
+(209, 85, 68) and yellow (234, 176, 82) fills of r 8.3 in black rings about 2 px wide and antialiased (fully black only
+in spots), black median bars, "NS" and "*" over comparison bars; the user's truth from the PDF's vectors, 473 dots.
+
+First run: 97 found, all blue (R 0.205). Only blue was a family. Its plain reading had r 16.8 and no dots, and its
+stroked reading (strokeColor: 22, 23, 24, from 65 isolated fills) passed with 6 strong centers, coverage 0.44, no
+whole dot. Red and yellow have the same stroke (61 and 55 isolated fills) but 2 and 1 strong centers, coverage 0.18
+and 0.15, at any radius or fill radius, even at blue's. Gray has no stroked reading: black lies on the line from
+white to gray, under STROKE_MIN_OFF. The cause is the union of discs: a stroked or outlined fill's ring counts as
+dot, so a packed swarm is one blob (the coverage image of red's lane is solid black), and Hough sees only its rim.
+Blue's lane, a little looser, showed 6 strong arcs there. The rings between overlapping dots, which place them, are
+what outline.js reads: findPaletteOutlines found these dots (ring r 9.9, inner 0.87, measured on 26 pairs), but
+families.js tries the palette reading only when no family is found.
+
+Two changes in families.js:
+- When a found family is stroked or outlined, the palette reading is tried as well, and it is kept when the families
+  found hold under PALETTE_MIN_FOUND_SHARE (0.5) of its fills (mitochondria: 1 of 4). On the page's color: an
+  outlined family's own background can be its outline's (a synthetic swarm: white got into the fills).
+- On that path a gray can be a fill (paletteEstimate `grays`): thick, at least PALETTE_GRAY_MIN (100) from black, the
+  color the rings are read toward, and farther than FILL_TOL from the page (a synthetic swarm's rims gave a thick
+  236 gray). Without gray, mitochondria's gray dots were read by their rings alone: 25 of 114 missed, 6 with it.
+  Not on the path that read the palette from the start: there, grays as fills moved culicine (59 -> 54 found, P
+  1.000 -> 0.944) and grapes (64 -> 63).
+
+Bench: mitochondria 97 -> 448 found, P 0.969, R 0.918 (missed: gray 6, blue 13, yellow 8, red 12, in the swarms'
+cores); no other row moved. Of the 14 extras, 8 are four coincident pairs on the "NS" labels (y 30–250, above the
+dots): the page counts as a fill in P, so a letter's curve reads as a ring around one. annotations.js finds no text
+box there (they sit on the comparison bars), and the plot has no top edge to mask beyond. The others are by the
+median bars. Tests: synthetic packed swarms of the four fills in dark rings, with the blue and then the gray lane
+loose enough to pass alone (before: blue alone, 37 of 172); mitochondria P ≥ 0.95 and R ≥ 0.9 (skips when absent).
+
+Left:
+- The "NS" pairs: dots whose inside is the page could be dropped after the fit (dotFamilies reads them as the
+  nearest fill, sure), or the labels masked as text.
