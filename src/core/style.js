@@ -215,6 +215,8 @@ export function estimateStyle(image, opts = {}) {
     const inferredLevels = fam.levels.flatMap((L, i) => L.inferred ? [i + 1] : []);
     if (inferredLevels.length)
         notes.push(`Too few flat pixels show ${inferredLevels.length > 1 ? 'levels' : 'level'} ${inferredLevels.join(', ')} (overlap count), so its color was inferred from the levels around it.`);
+    if (fam.fit.clipped)
+        notes.push(`No color inside sRGB at one opacity gives the measured levels: the full color, ${fam.fit.c.map(Math.round).join(', ')}, is clipped to sRGB, as a color outside it composited and then converted would be. Levels past the ${fam.levels.length} measured are extrapolated from it.`);
     return {
         background, candidates, family: familyIndex, flat,
         familyMeasure: fam,

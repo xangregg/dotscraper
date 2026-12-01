@@ -6322,3 +6322,52 @@ Checked in the app on beeswarm-boxplot (plain and twin), dog-ages, song-cents (h
 the fit: 22 sectors), pathogen-trade-time-scatter, bench1 solid- and group-graystroke, bench-d3 stroke-darker,
 fill-alpha-stroke, hollow, tiny (r 1.5 drawn at 3), groups6 and swarm-box-ringed; check:page clean in light and dark.
 No core change, so no test or bench change.
+
+#### courtship: a new Nature figure, and specks beside translucent dots (2026-11-30)
+
+bench-nature/courtship (local): blue and orange translucent dots in 8 lanes (four pairs), black median bars, "NS"
+and italic species labels; the user's truth from the PDF's vectors. Its CSV header was put in the lane convention
+(x ticks 1–8, linear with jitter; the axis has no ticks, so the scorer finds the lanes in the fitted dots). One row,
+lane 7, has no y and is dropped: 289 dots.
+
+First run: P 0.084, R 0.339, 1160 found. The black ink was a family at r 3.5 (coverage 0.13, 13 strong centers,
+none isolated: it passed isDotFamily by DOT_MANY_STRONG), 855 "dots" on the bars and letters, which also threw off
+the lanes found from the dots. opaque.js withoutSpecks drops a mostly-text color under SPECK_RADIUS_RATIO of the
+largest family's radius, but saw only the opaque families' radii; the translucent families' whole dots (the radii
+findCandidates already passes to opaqueFamilies, r 17 here) now count too. Now 305 found, P 0.902, R 0.952; no other
+bench row moved; total 3236 -> 3289 s with the new image's 38 s. Test: courtship's families are the two translucent
+ones (skips when absent).
+
+Orange isn't composited in sRGB with one α: its flat levels are 255, 197, 154, then 255, 158, 91 (7138 px), then
+249, 132, 58, 244, 117, 39, 242, 110, 29 and 240, 105, 22 (red falls only after two levels; perhaps CMYK blending in
+the PDF). No geometric fit took levels 1 and 2 as consecutive (blue's c −22, past FIT_C_TOL), so levels.js
+withMissingLevels read the second as level 3, inferred a level 2 (255, 170, 111) with no flat pixel, and fitted α
+0.557, c 255, 150, 75, lighter than the deeper stacks: each overlapping pair read as three, and the fit placed 2–3
+coincident dots (orange 168 found for 145, all 30 extras in orange lanes). Two changes in levels.js:
+- A skipped level is believed only when the level after it shows under GAP_MAX_NEXT_SHARE (0.1) of the first level's
+  flat pixels (gapHidden): a stack of n + 1 is ringed by n-dot lenses. Otherwise the consecutive levels are fitted
+  with c kept in the cube (fitGeometric inCube; the clamp is the constrained optimum per q) and, if that fits, used
+  (fit.clipped, with a note in the app). Orange: c 255, 105, 0, α 0.398, rms under 2; its extrapolated level 3 is
+  255, 137, 55 against 249, 132, 58 seen. A survey of every bench image's skipped levels: bench-d3 dense 0.005 (kept),
+  protrusion1 0.076 (kept; another family's consecutive fit has rms 2.1, also kept), protrusion2 1.5 (consecutive
+  rms 2.4, kept), microplastics1 7.1 (now tried as consecutive; its row is unchanged).
+- Levels past the line are followed (withDeeperLevels): each predicted from the deepest so far, measured as the
+  plateau of flat pixels within FOLLOW_TOL (15) of the prediction, kept with PEAK_MIN_PIXELS or more within
+  FOLLOW_PEAK_TOL (3) of its mode, a step past the last level, nearer the predicted level than the one after it, and
+  not a plateau findLevels placed beyond the sequence. Courtship's blue stacks of 3–5 (150, 209, 235; 137, 203, 232;
+  130, 201, 231) had read as 2.8, 3.5 and 3.9 dots along the line; now levels 3–5, and orange's 3–5 as seen. First
+  tries, not kept: without the "level after" test, gg-alpha-groups' blue followed its level 4 (89, 140, 254, 20 px)
+  as level 3 (R 0.998 -> 0.993); without the beyond test, protrusion1's boxes in the dots' hues became levels (R
+  0.874 -> 0.866). A test that the followed level's border not touch shallower levels failed: real deep lenses
+  border level n − 1 at their corners (0.59–0.63 of the border for courtship's level 5), boxes hardly (0.00–0.03).
+
+Bench: courtship 305 -> 274 found, P 0.902 -> 1.000, R 0.952 -> 0.948 (blue 139 of 144, orange 135 of 145; misses:
+lane 8's row of 9 near zero, 3 found, and 2 under lane 4's median bar), 38 -> 20 s; no other row moved; total time
+unchanged. In the app: 139 and 135 dots, the clipped note shown, no console error. Tests: a synthetic image in
+courtship's orange levels (consecutive, clipped, levels 3–5 followed within 2 units), fitGeometric inCube,
+gg-alpha-groups' families keep 2 levels, courtship P ≥ 0.98 and R ≥ 0.94 (skips when absent).
+
+Left:
+- The truth sits 2.1 px above the drawn dots: lane 1's isolated dots 2.12 ± 0.18 px over y 352–702, the fit
+  agreeing with their pixel edges (899.2, 475.17 by edges, 899.4, 475.1 fitted, truth 473.14) and the ticks with
+  theirs (205.9 and 717.6). A constant offset of 0.004 data units in the scrape; it's most of the 2.12 px RMSE.

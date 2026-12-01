@@ -2007,7 +2007,7 @@ export function opaqueFamilies(scan, translucent, ink = [], onProgress = null, r
         search.out.push(...tinyFamilies(search));
     // Specks go before the others are measured again: a speck family's color can be a real family's stroke (hair3:
     // the black of the decimal points is the pink dots' outline, which excluded left their radius 18 for 28)
-    const final = measuredForFit(search, withoutEchoes(scan.image, withoutSpecks(search.out, translucent.length > 0)));
+    const final = measuredForFit(search, withoutEchoes(scan.image, withoutSpecks(search.out, translucent.length > 0, radii)));
     for (const f of final)
         f.under = final.filter(g => g !== f && drawnUnder(f, g, scan.image.width)).map(g => g.seed);
     return final.sort((a, b) => b.dots - a.dots);
@@ -2628,9 +2628,10 @@ function withoutEchoes(image, families) {
 // dots of i's or decimal points (comment1: 9 black specks at r 2.5 beside orange dots at r 9.2; wave1: 27 decimal
 // points at r 3.23, coverage 0.19, beside dots at r 14.9). Small is under DOT_MIN_RADIUS, or under SPECK_RADIUS_RATIO
 // of the largest family's radius with most of the color not dot-shaped (text). A translucent family's radius isn't
-// measured yet, but its levels already show real dots.
-function withoutSpecks(opaque, anyTranslucent) {
-    const largest = Math.max(...opaque.map(c => c.radius ?? 0), 0);
+// measured yet, but its levels already show real dots, and its whole dots their size (courtship: black median bars,
+// italic labels and NS at r 3.5, coverage 0.13, beside blue and orange dots at r 17, 855 fitted "dots").
+function withoutSpecks(opaque, anyTranslucent, translucentRadii) {
+    const largest = Math.max(...opaque.map(c => c.radius ?? 0), ...translucentRadii, 0);
     const small = c => c.radius < DOT_MIN_RADIUS || (c.radius < SPECK_RADIUS_RATIO * largest && c.coverage < DOT_MIN_COVERAGE);
     const kept = opaque.filter(c => !small(c));
     return anyTranslucent || kept.length ? kept : opaque;

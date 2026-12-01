@@ -618,6 +618,17 @@ test('regression: wave1, decimal points beside regular dots are no family', { sk
         near(e.style.radius, 14.9, 0.3, 'radius');
 });
 
+const COURTSHIP = 'courtship-10.1038-s41586-026-11209-9.png';
+
+test('regression: courtship, black bars and labels beside translucent dots are no family', { skip: !existsSync(NATURE + COURTSHIP) && 'bench-nature courtship absent' }, () => {
+    // before: a black family at r 3.5 (median bars, italic labels, NS; coverage 0.13, 13 strong centers, none
+    // isolated) beside blue and orange translucent dots at r 17, whose radius the speck test didn't see: 855 "dots"
+    const { estimates } = estimateFamilies(readImage(NATURE + COURTSHIP));
+    assert.equal(estimates.length, 2, estimates.map(e => `${e.style?.color.map(Math.round)} r ${e.style?.radius}`).join('; '));
+    for (const e of estimates)
+        near(e.style.radius, 17, 0.5, 'radius');
+});
+
 const HAIR2 = 'hair2-10.1038-s41586-026-11098-y.png';
 const HAIR3 = 'hair3-10.1038-s41586-026-11098-y.png';
 

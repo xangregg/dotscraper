@@ -51,7 +51,15 @@ const NEARLY_FLAT_MAX_EXTENT = 8; // px, a piece's longer side
 const FIT_MAX_RMS = 2; // 0–255 units
 export const FIT_C_TOL = 10; // 0–255 units c may fall outside [0, 255] (fitting noise)
 const EXTRA_LEVELS = 12; // geometric levels appended beyond the deepest measured one
+// Levels followed off the line (withDeeperLevels): flat pixels within FOLLOW_TOL of the predicted next level, and
+// the level's own within FOLLOW_PEAK_TOL of their most common color (0–255 units, RGB distance)
+const FOLLOW_TOL = 15;
+const FOLLOW_PEAK_TOL = 3;
 const MAX_MISSING_LEVELS = 1; // overlap counts that may lack a level between measured ones (JPEG lenses)
+// … when the level after the missing one shows fewer flat pixels than this share of the first level's (gapHidden).
+// Skipped levels on the bench: bench-d3 dense 0.005 (a JPEG-like lens loss); protrusion1's 0.076 (a legend swatch or
+// box past a level); courtship's orange 0.28, microplastics1's 7.1 (no missing level)
+const GAP_MAX_NEXT_SHARE = 0.1;
 // A first level whose color is thin as a whole is lines, not dots' insides (findLevels), unless whole dots show on it:
 // small blurred dots with a ring have more of the fill's color in their soft rims than in their fills (lung-tumor:
 // dots of radius 6.8 with a fill 6 px across; an opening keeps 0.24 of the color, as of microplastics1's border bar,
@@ -70,6 +78,7 @@ const THIN_FILL_MIN_DOTS = 10;
  * @property {number[]} color  mean color of the flat pixels at the level
  * @property {number} count  flat pixels at the level (nearly flat ones, for a weak level 2 seen only in them: findLevels)
  * @property {boolean} [inferred]  no flat pixel shows it: its color is the fit's (withMissingLevels), its count 0
+ * @property {boolean} [followed]  found off the line, near the fit's prediction from the level before (withDeeperLevels)
  */
 
 /**
@@ -305,11 +314,16 @@ function smoothed(hist, half) {
  * Least-squares fit of L_n = c + (B − c) q^n per channel with one q = 1 − α shared by the channels, to colors
  * L_0 = B, L_1, …: golden-section search over q, c in closed form per channel for each q.
  *
+ * With `inCube`, each channel's c is kept within 0–255: the error is quadratic in c, so for each q the clamped
+ * value is the constrained optimum. A dot color outside sRGB, composited and then clipped, fits that way (the
+ * fitted c is clipped too, and the levels follow it).
+ *
  * @param {number[][]} colors  B and the measured levels
  * @param {number[]} [ns]  each color's overlap count, increasing from 0 (default 0, 1, 2, …: no level missing)
+ * @param {boolean} [inCube]  c kept within 0–255
  * @returns {{alpha: number, c: number[], rms: number, maxAbs: number}}
  */
-export function fitGeometric(colors, ns = colors.map((_, n) => n)) {
+export function fitGeometric(colors, ns = colors.map((_, n) => n), inCube = false) {
     const evaluate = q => {
         const c = [];
         let sse = 0;
@@ -324,7 +338,7 @@ export function fitGeometric(colors, ns = colors.map((_, n) => n)) {
                 sw += w * w;
                 swy += w * (colors[i][ch] - B * q ** ns[i]);
             }
-            c.push(swy / sw);
+            c.push(inCube ? Math.min(255, Math.max(0, swy / sw)) : swy / sw);
             for (let i = 0; i < colors.length; i++) {
                 const r = colors[i][ch] - (c[ch] + (B - c[ch]) * q ** ns[i]);
                 sse += r * r;
@@ -542,11 +556,82 @@ export function measureFamily(scan, seed) {
     const line = colorLine(B, seed);
     const proj = projectOnLine(image, line);
     const found = findLevels(scan, proj);
-    const measure = levelMeasure(B, seed, line, proj, found);
+    const measure = withDeeperLevels(scan, levelMeasure(B, seed, line, proj, found));
     if (!found.thin)
         return measure;
-    const whole = levelMeasure(B, seed, line, proj, findLevels(scan, proj, true));
+    const whole = withDeeperLevels(scan, levelMeasure(B, seed, line, proj, findLevels(scan, proj, true)));
     return whole.translucent && lonelyDots(scan, whole).length >= THIN_FILL_MIN_DOTS ? whole : measure;
+}
+
+/**
+ * The levels past the last one found on the line, followed off it: each predicted from the deepest so far with the
+ * fitted α and c, and measured as the plateau of flat pixels nearest the prediction. Renderers that don't composite
+ * in sRGB (a PDF's CMYK blending, then converted) drift off the straight line from B as stacks deepen, past
+ * PERP_TOL, and their steps shrink faster than one α predicts: courtship's blue stacks of 3, 4 and 5 (150, 209, 235;
+ * 137, 203, 232; 130, 201, 231, 5840 to 920 flat pixels) lie 4–13 units from the colors extrapolated from its two
+ * levels on the line, and their t along it read as 2.8, 3.5 and 3.9 dots. A level counts with PEAK_MIN_PIXELS or
+ * more pixels within FOLLOW_PEAK_TOL of its most common color, a step past the last level (more than twice that from
+ * its color, and deeper along the line), nearer the predicted level than the one after it, and not a plateau
+ * findLevels put beyond the sequence on the line (protrusion1: the boxes in the dots' hues, which boxBand reads).
+ * Complexity: O(pixels · levels followed), at most EXTRA_LEVELS.
+ *
+ * @param {Scan|{image: object, flat: Uint8Array}} scan
+ * @param {LevelMeasure} m
+ * @returns {LevelMeasure}  m, with the levels followed appended (`followed` set)
+ */
+function withDeeperLevels(scan, m) {
+    if (!m.translucent || m.fit.underdetermined)
+        return m;
+    const { image, flat } = scan;
+    const { data } = image;
+    const { B, u } = m.line;
+    const q = 1 - m.fit.alpha;
+    const c = m.fit.c;
+    const levels = [...m.levels];
+    const minCount = Math.max(PEAK_MIN_PIXELS, PEAK_MIN_FRACTION * levels.reduce((s, L) => s + L.count, 0));
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    for (let k = 0; k < EXTRA_LEVELS; k++) {
+        const last = levels[levels.length - 1].color;
+        const next = last.map((v, ch) => c[ch] + (v - c[ch]) * q);
+        // the most common color among the flat pixels near the prediction
+        const near = [];
+        const counts = new Map();
+        for (let p = 0; p < flat.length; p++) {
+            if (!flat[p])
+                continue;
+            const px = [data[4 * p], data[4 * p + 1], data[4 * p + 2]];
+            if (dist(px, next) > FOLLOW_TOL)
+                continue;
+            near.push(p);
+            const key = (px[0] << 16) | (px[1] << 8) | px[2];
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+        if (!near.length)
+            break;
+        const key = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+        const mode = [key >> 16, (key >> 8) & 255, key & 255];
+        const sum = [0, 0, 0];
+        let count = 0;
+        for (const p of near) {
+            const px = [data[4 * p], data[4 * p + 1], data[4 * p + 2]];
+            if (dist(px, mode) <= FOLLOW_PEAK_TOL) {
+                sum[0] += px[0];
+                sum[1] += px[1];
+                sum[2] += px[2];
+                count++;
+            }
+        }
+        const color = sum.map(v => v / count);
+        const t = (B[0] - color[0]) * u[0] + (B[1] - color[1]) * u[1] + (B[2] - color[2]) * u[2];
+        // (a color nearer the level after the predicted one is that level, the predicted one too rare to show:
+        // bench-r2 gg-alpha-groups' blue, 89, 140, 254, 20 px, is level 4)
+        const after = next.map((v, ch) => c[ch] + (v - c[ch]) * q);
+        const placed = m.beyond.some(L => dist(L.color, color) <= 2 * FOLLOW_PEAK_TOL);
+        if (count < minCount || placed || dist(color, last) <= 2 * FOLLOW_PEAK_TOL || t <= levels[levels.length - 1].t || dist(color, after) <= dist(color, next))
+            break;
+        levels.push({ t, color, count, followed: true });
+    }
+    return levels.length > m.levels.length ? { ...m, levels } : m;
 }
 
 function levelMeasure(B, seed, line, proj, found) {
@@ -555,7 +640,12 @@ function levelMeasure(B, seed, line, proj, found) {
     let plausible = isPlausible(fit);
     if (levels.length >= 2 && !plausible) {
         const gapped = withMissingLevels(B, line, levels);
-        if (gapped) {
+        const clipped = gapped && !gapHidden(gapped.levels) ? fitGeometric([B, ...levels.map(L => L.color)], undefined, true) : null;
+        if (clipped && isPlausible(clipped)) {
+            fit = { ...clipped, clipped: true };
+            plausible = true;
+        }
+        else if (gapped) {
             ({ levels, fit } = gapped);
             plausible = true;
         }
@@ -606,6 +696,14 @@ function withMissingLevels(B, line, levels) {
         out.push({ t, color, count: 0, inferred: true });
     }
     return { levels: out, fit };
+}
+
+// Whether every level withMissingLevels inferred could have been lost: the level after it shows few flat pixels
+// beside the first level's. A stack of n + 1 dots is ringed by n-dot lenses at least as wide, so a level whose
+// next one fills thousands of flat pixels can't lack them (courtship's orange: 7138 flat pixels at the level read as
+// 3, none at 2; it was level 2 of a color clipped to sRGB)
+function gapHidden(levels) {
+    return levels.every((L, i) => !L.inferred || levels[i + 1].count < GAP_MAX_NEXT_SHARE * levels[0].count);
 }
 
 // increasing counts for k levels, the first at 1, with exactly `missing` counts skipped below the last
