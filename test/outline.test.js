@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { pixelCoverage, createDotModel, solidImage } from '../src/core/render.js';
-import { createOutlineModel, fillPlane, findOutlines, fillFamilies, relativeDarkness, findHollowRings, lineOpening, paletteValue, findPaletteOutlines } from '../src/core/outline.js';
+import { createOutlineModel, fillPlane, findOutlines, fillFamilies, relativeDarkness, findHollowRings, lineOpening, paletteValue, findPaletteOutlines, dotFamilies } from '../src/core/outline.js';
 import { estimateFamilies } from '../src/core/families.js';
 import { matchDots } from '../src/core/metrics.js';
 import { createRng } from '../src/core/rng.js';
@@ -933,5 +933,53 @@ test('regression: mitochondria, packed swarms of four fills in thin black rings'
     const results = extractAll(image);
     const lanes = laneCentersFromDots(results.flatMap(r => r.fit.dots.map(d => d.x)), 4);
     const r = laneRow('mitochondria', px.dots, lanes, results, 0);
-    assert.ok(r.precision >= 0.95 && r.recall >= 0.9, `P ${r.precision} R ${r.recall} (${r.found} found)`);
+    assert.ok(r.precision >= 0.98 && r.recall >= 0.9, `P ${r.precision} R ${r.recall} (${r.found} found)`);
+    // before: the S of each NS label above the swarms, a page-filled bowl in black, was two dots (the truth's top
+    // dot is at y 372 px)
+    const high = results.flatMap(r => r.fit.dots).filter(d => d.y < 300);
+    assert.equal(high.length, 0, `dots on the labels: ${high.map(d => `${d.x.toFixed(0)},${d.y.toFixed(0)}`)}`);
+});
+
+// red and blue fills in black rings, drawn in order, and a black ring around the page, a letter's bowl
+function bowlImage() {
+    const PAGE = [255, 255, 255];
+    const RED = [209, 85, 68];
+    const BLUE = [83, 105, 177];
+    const OUTER = 10; // px
+    const INNER = 8; // px
+    const drawn = [
+        { x: 30, y: 30, fill: RED },
+        { x: 70, y: 30, fill: BLUE },
+        { x: 77, y: 36, fill: RED },
+        { x: 30, y: 70, fill: BLUE },
+        { x: 31, y: 70.5, fill: RED },
+        { x: 110, y: 50, fill: PAGE },
+    ];
+    const width = 140;
+    const height = 100;
+    const data = new Uint8ClampedArray(4 * width * height);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let c = PAGE;
+            for (const d of drawn) {
+                const a = pixelCoverage(d.x, d.y, OUTER, x, y);
+                c = c.map(v => v + (20 - v) * a);
+                const f = pixelCoverage(d.x, d.y, INNER, x, y);
+                c = c.map((v, ch) => v + (d.fill[ch] - v) * f);
+            }
+            data.set([...c.map(Math.round), 255], 4 * (y * width + x));
+        }
+    }
+    return { image: { width, height, data }, dots: drawn.map((d, z) => ({ x: d.x, y: d.y, z })), PAGE, RED, BLUE };
+}
+
+test('dotFamilies: a dot whose inside is the page is marked, a hidden one is not, and none when the page is a fill', () => {
+    const { image, dots, PAGE, RED, BLUE } = bowlImage();
+    const which = dotFamilies(image, dots, [RED, BLUE], 10, 8, PAGE);
+    assert.deepEqual(which.map(w => w.page), [false, false, false, false, false, true]);
+    assert.deepEqual(which.slice(0, 3).map(w => w.family), [0, 1, 0]);
+    // (the hidden blue shows no fill of its own: unsure)
+    assert.equal(which[3].sure, false);
+    assert.ok(dotFamilies(image, dots, [RED, BLUE, PAGE], 10, 8, PAGE).every(w => !w.page), 'the page as a fill');
+    assert.ok(dotFamilies(image, dots, [RED, BLUE], 10, 8).every(w => !w.page), 'no page given');
 });

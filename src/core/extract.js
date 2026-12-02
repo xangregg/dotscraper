@@ -277,16 +277,17 @@ export function fitInput(image, est, mask, style = est.style) {
  * @param {Estimate} est  the family's estimate
  * @param {{x: number, y: number}[]} dots  px
  * @param {number} radius  px, the fit's
- * @returns {{colors: number[][], which: {family: number, sure: boolean}[]}|null}  the fill colors (0–255) and, per
- *   dot, its color's index and whether enough of its fill shows to be sure; null for a family of one color, or
- *   when no color could be read
+ * @returns {{colors: number[][], which: {family: number, sure: boolean, page?: boolean}[]}|null}  the fill colors
+ *   (0–255) and, per dot, its color's index, whether enough of its fill shows to be sure, and whether its inside is
+ *   the page (outline.js dotFamilies: no dot, unless placed by hand); null for a family of one color, or when no
+ *   color could be read
  */
 export function dotFills(work, est, dots, radius) {
     const colors = est.palette ? paletteColors(work, dots, radius, est.background.color) : est.fillFamilies;
     if (!colors?.length)
         return null;
     const which = est.palette ? paletteFamilies(work, dots, radius, colors)
-        : dotFamilies(work, dots, colors, radius, radius * (1 + est.style.ring.inner) / 2);
+        : dotFamilies(work, dots, colors, radius, radius * (1 + est.style.ring.inner) / 2, est.background.color);
     return { colors, which };
 }
 
@@ -326,7 +327,8 @@ export function extractAll(source, jpeg = false, fitOpts = {}) {
     }).map(r => ({ ...r, jpegAuto: switched }));
 }
 
-// a family's result as one per fill color, when its dots are told apart by color (extractAll)
+// a family's result as one per fill color, when its dots are told apart by color (extractAll); dots that are the
+// page inside are dropped
 function byFill(work, res) {
     const fills = dotFills(work, res.est, res.fit.dots, res.fit.radius);
     if (!fills)
@@ -335,7 +337,7 @@ function byFill(work, res) {
     return colors.map((color, k) => ({
         ...res,
         est: { ...res.est, fillFamilies: colors, style: { ...res.est.style, color } },
-        fit: { ...res.fit, dots: res.fit.dots.filter((_, i) => which[i].family === k).map(d => ({ ...d, familySure: which[res.fit.dots.indexOf(d)].sure })) },
+        fit: { ...res.fit, dots: res.fit.dots.filter((_, i) => which[i].family === k && !which[i].page).map(d => ({ ...d, familySure: which[res.fit.dots.indexOf(d)].sure })) },
         fill: k,
     }));
 }

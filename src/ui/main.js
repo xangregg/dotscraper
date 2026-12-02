@@ -183,6 +183,8 @@ function labelFills(f) {
         d.fill = fills.which[i].family;
         d.fillSure = fills.which[i].sure;
     });
+    // the page inside is a letter's bowl in other ink, no dot, unless the user put it there
+    f.dots = f.dots.filter((d, i) => !fills.which[i].page || d.placed || d.moved);
 }
 
 // '2 #b8d7ff', with '?' where the fill is mostly hidden

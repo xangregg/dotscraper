@@ -6405,6 +6405,16 @@ box there (they sit on the comparison bars), and the plot has no top edge to mas
 median bars. Tests: synthetic packed swarms of the four fills in dark rings, with the blue and then the gray lane
 loose enough to pass alone (before: blue alone, 37 of 172); mitochondria P ≥ 0.95 and R ≥ 0.9 (skips when absent).
 
+The "NS" pairs (same day): each is on the S, whose upper bowl is a black curve around a white disc about 9 px
+across, a ring of the dots' size with the page inside. A real dot's inside is all its own fill or later dots', never
+the page, so dotFamilies now marks a dot whose whole inside (every pixel FAMILY_INSET inside its fill, covered or not)
+has its median within FAMILY_PAGE_TOL (40) of the page, unless a fill is the page (hair1's page-filled dots).
+extract.js byFill drops those dots, and so does the app's labelFills, but for dots the user placed or moved. On
+mitochondria the eight are at 0 from the page, the nearest real dot 112 (the gray fill). Masking the labels as text
+instead would need annotations.js to find text on the comparison bars, outside a plot with no top edge.
+Bench: mitochondria 448 -> 440 found, P 0.969 -> 0.986, R 0.918; no other row moved. Tests: dotFamilies marks the
+page-filled ring and not a fully hidden dot, and nothing when the page is a fill or not given; mitochondria P ≥ 0.98
+and no dot above the swarms.
+
 Left:
-- The "NS" pairs: dots whose inside is the page could be dropped after the fit (dotFamilies reads them as the
-  nearest fill, sure), or the labels masked as text.
+- mitochondria's 6 extras by the median bars, and the 39 misses in the swarms' cores.

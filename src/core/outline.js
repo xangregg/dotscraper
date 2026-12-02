@@ -40,6 +40,10 @@ const FAMILY_MIN_TOTAL = 0.75; // the families together
 const FAMILY_MAX = 6;
 const FAMILY_INSET = 1.5; // px inside a fill, and beyond another dot's rim
 const FAMILY_MIN_PIXELS = 6;
+// A dot whose whole inside, covered or not, is the page within this is no dot when no fill is the page: every pixel
+// of a real dot's inside is its own fill or a later dot's (mitochondria: the S of each NS label, a page-filled bowl
+// in black, fitted as two dots at 0 from the page; its nearest real dot 112, the gray fill)
+const FAMILY_PAGE_TOL = 40; // 0–255 units (RGB distance)
 const PLANE_MAX_P_NOISE = 0.03; // P units
 // Ring ink A = (P − P_bg) / (1 − P_bg): P_bg, what is under the rings, is the largest of linear openings of P in
 // OPEN_DIRECTIONS directions with a segment longer than a ring is across, which keeps lines and areas and drops
@@ -488,18 +492,24 @@ export function fillFamilies(image) {
  * 70 unsure; group-solid-graystroke: 137, 41 of 50). Reading the order from the rings instead of the fit's z did no
  * better (50 and 37).
  *
+ * Given the page, a dot whose whole inside is the page (FAMILY_PAGE_TOL), when no family is, is marked `page`: a
+ * ring of other ink around the page, a letter's bowl (mitochondria's NS labels), unless the user placed it.
+ *
  * @param {import('./image.js').RgbaImage} image  the original RGB
  * @param {{x: number, y: number, z: number}[]} dots  px; z the fit's drawing order
  * @param {number[][]} families  fill colors
  * @param {number} radius  px, the ring's outer radius
  * @param {number} fillRadius  px
- * @returns {{family: number, sure: boolean}[]}
+ * @param {number[]} [page]  the page's color, 0–255
+ * @returns {{family: number, sure: boolean, page: boolean}[]}  page: the dot's inside is the page
  */
-export function dotFamilies(image, dots, families, radius, fillRadius) {
+export function dotFamilies(image, dots, families, radius, fillRadius, page) {
     const { width, height, data } = image;
     const rIn = fillRadius - FAMILY_INSET;
+    const pageFill = !page || families.some(f => colorDistance(f, page) <= FAMILY_PAGE_TOL);
     return dots.map(d => {
         const others = dots.filter(o => o !== d && Math.hypot(o.x - d.x, o.y - d.y) < radius + fillRadius);
+        const all = [];
         const own = [];
         const top = [];
         for (let y = Math.max(0, Math.floor(d.y - rIn)); y < Math.min(height, Math.ceil(d.y + rIn)); y++) {
@@ -510,6 +520,7 @@ export function dotFamilies(image, dots, families, radius, fillRadius) {
                     continue;
                 const p = 4 * (y * width + x);
                 const c = [data[p], data[p + 1], data[p + 2]];
+                all.push(c);
                 const covering = others.filter(o => Math.hypot(cx - o.x, cy - o.y) < radius + FAMILY_INSET);
                 if (!covering.length)
                     own.push(c);
@@ -517,17 +528,18 @@ export function dotFamilies(image, dots, families, radius, fillRadius) {
                     top.push(c);
             }
         }
-        const sure = own.length >= FAMILY_MIN_PIXELS;
-        const use = sure ? own : top.length ? top : own;
+        const onPage = !pageFill && all.length > 0 && colorDistance([0, 1, 2].map(ch => upperMedian(all.map(c => c[ch]))), page) <= FAMILY_PAGE_TOL;
+        const sure = own.length >= FAMILY_MIN_PIXELS && !onPage;
+        const use = own.length >= FAMILY_MIN_PIXELS ? own : top.length ? top : own;
         if (!use.length)
-            return { family: 0, sure: false };
+            return { family: 0, sure: false, page: onPage };
         const med = [0, 1, 2].map(ch => upperMedian(use.map(c => c[ch])));
         let best = 0;
         families.forEach((f, k) => {
             if (colorDistance(f, med) < colorDistance(families[best], med))
                 best = k;
         });
-        return { family: best, sure };
+        return { family: best, sure, page: onPage };
     });
 }
 
