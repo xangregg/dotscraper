@@ -6418,3 +6418,18 @@ and no dot above the swarms.
 
 Left:
 - mitochondria's 6 extras by the median bars, and the 39 misses in the swarms' cores.
+
+#### The close flag at half the distance (2026-12-02)
+
+At the user's request, a dot is flagged close when another of its family lies within 0.175 r (FLAG_CLOSE_RADII), half
+of MERGE_RADII, where it was MERGE_RADII itself, so that only dots nearly in one place are flagged. The fit's own
+readings of pairs stay at MERGE_RADII: the doubled check (most of an opaque family in close pairs: fit again larger)
+counts them through flagClose's new `radii`, and ringless's ties read them directly. The view's shared rings follow
+the flag. Bench: no dot moved on any of the 260 rows; flagged dots 6390 -> 5251, on 105 rows (dense 315 -> 232,
+alpha-heavy 132 -> 71, gg-many 60 -> 24, bench2 large-dots 60 -> 33, shannon 9 -> 1).
+
+What the flags lost, on nine images with truth (comment1, shannon, tegner, grapes, song-cents, bench1 solid-opaque,
+bench2 large-dots, medium-dots, group-graystroke), counting a pair as a double when either dot is an extra: within
+0.175 r, 42 pairs, 10 doubles; 0.175–0.35 r, 52 pairs, 5 doubles (comment1's one at 0.197 r, shannon's four at
+0.178–0.234 r), the 47 real ties spread over the band. So 5 of 15 doubles are no longer flagged. At 0.25 r all 15
+would be, with 29 of the 47 real ties unflagged. Tests: flagClose at 0.175 r, and at 0.35 r with `radii`.

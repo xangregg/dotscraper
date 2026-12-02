@@ -145,8 +145,12 @@ const MERGE_OPAQUE_RADII = 0.25;
 const MERGE_OPAQUE_MEDIANS = 1;
 // flag a dot this close to another of its family (× r): in the view the two marks are one, and for opaque dots one
 // dot counted twice looks like this (comment1: white outlines the opaque model lacks gave 10 pairs 0.1–2 px apart, 8
-// of them one dot). Real ties get it too (bench2 large-dots: 60 of 204); translucent ones show in the levels.
-export const FLAG_CLOSE_RADII = MERGE_RADII;
+// of them one dot). Real ties get it too; translucent ones show in the levels. Half of MERGE_RADII, so that only dots
+// nearly in one place are flagged: on nine images with truth, of the pairs 0.175–0.35 r apart 5 of 52 held an extra
+// dot (comment1's one, shannon's four, 0.18–0.23 r), of those closer 10 of 42 (bench2 large-dots: 33 dots flagged, 60
+// at MERGE_RADII, all real). The fit's own tests of pairs (the doubled radius, ringless ties) read them at
+// MERGE_RADII.
+export const FLAG_CLOSE_RADII = 0.175;
 // Translucent dots with an outline: a dot whose ring the image doesn't show is no dot (ringless). Richness: a
 // confidence band in the color of one dot, exactly, and a line of the full color through it, were filled with dots,
 // 170 found for 48; a band has no ring. A dot's ring shows as a step in the residual from just inside it to the rim:
@@ -1478,7 +1482,7 @@ export function createFit(input, opts = {}) {
 
     /**
      * Removes the dots of a translucent, outlined family whose rings the image doesn't show (RING_MIN_SHOWN); dots
-     * placed by hand stay, and dots within FLAG_CLOSE_RADII × r of one whose ring shows. Where any went, so do the
+     * placed by hand stay, and dots within MERGE_RADII × r of one whose ring shows. Where any went, so do the
      * dots left that show no more inside them than around them (FILL_MIN_SHOWN). Returns how many went. Nothing is
      * born afterwards: what such a dot explained (a band in the dots' color) is left to the residual.
      * O(rounds · dots · r²).
@@ -1492,7 +1496,7 @@ export function createFit(input, opts = {}) {
             const shown = [...pos].filter(([id]) => !pinned.has(id)).map(([id, p]) => ({ id, s: ringShown(p.x, p.y) })).filter(q => !Number.isNaN(q.s));
             // (a dot almost at a dot whose ring shows may be a second one under that ring, a tie: it stays. bench2
             // stroked-dots: of three dots within 4 px, two of them 1 px apart, one read 0.18)
-            const close = (a, b) => Math.hypot(pos.get(a.id).x - pos.get(b.id).x, pos.get(a.id).y - pos.get(b.id).y) <= FLAG_CLOSE_RADII * radius;
+            const close = (a, b) => Math.hypot(pos.get(a.id).x - pos.get(b.id).x, pos.get(a.id).y - pos.get(b.id).y) <= MERGE_RADII * radius;
             const tied = q => shown.some(o => o !== q && o.s >= RING_MIN_SHOWN && close(o, q));
             const out = shown.filter(q => q.s < RING_MIN_SHOWN && !tied(q));
             if (!out.length)
@@ -1806,7 +1810,7 @@ function fitOnce(input, opts, onProgress) {
     const left = fit.dots();
     const pairs = {
         dots: left.length,
-        close: flagClose(left.map(d => ({ ...d, flags: [] })), fit.style.radius).filter(d => d.flags.includes('close')).length,
+        close: flagClose(left.map(d => ({ ...d, flags: [] })), fit.style.radius, MERGE_RADII).filter(d => d.flags.includes('close')).length,
         coincident: coincidentPairs(left, COINCIDENT_RADII * fit.style.radius),
     };
     if (st.alpha >= 1 && !st.layered) {
@@ -1833,10 +1837,11 @@ function fitOnce(input, opts, onProgress) {
  *
  * @param {{x: number, y: number, flags: string[]}[]} dots  one family's, px
  * @param {number} radius  px
+ * @param {number} [radii]  the distance, × r, for counting pairs at another (the fit's doubled radius)
  * @returns {{x: number, y: number, flags: string[]}[]}  the same array
  */
-export function flagClose(dots, radius) {
-    const close = FLAG_CLOSE_RADII * radius;
+export function flagClose(dots, radius, radii = FLAG_CLOSE_RADII) {
+    const close = radii * radius;
     const order = dots.map((_, i) => i).sort((a, b) => dots[a].x - dots[b].x);
     const near = new Set();
     // in x order, a dot's close neighbors follow it within `close` in x

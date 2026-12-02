@@ -196,16 +196,18 @@ test('refitNear leaves pinned dots where the user put them and refines the other
     assert.deepEqual([...res.from].sort((a, b) => a - b), [...given.keys()]);
 });
 
-test('flagClose marks both dots of a pair closer than 0.35 r, and clears the flag once they part', () => {
+test('flagClose marks both dots of a pair closer than 0.175 r, and clears the flag once they part', () => {
     const r = 10; // px
     const dots = [
         { x: 50, y: 50, flags: ['weak'] },
         { x: 50.2, y: 51, flags: [] }, // 1.02 px from the first
-        { x: 53.6, y: 50, flags: [] }, // 3.6 px from the first: not close
+        { x: 52.5, y: 50, flags: [] }, // 2.5 px from the first and 2.5 from the second: not close (it was at 0.35 r)
         { x: 120, y: 50, flags: ['close'] }, // stale flag, alone
     ];
     flagClose(dots, r);
     assert.deepEqual(dots.map(d => d.flags), [['weak', 'close'], ['close'], [], []]);
+    // the fit's count of pairs at the merge distance takes the third
+    assert.deepEqual(flagClose(dots.map(d => ({ ...d, flags: [] })), r, 0.35).map(d => d.flags.length), [1, 1, 1, 0]);
     dots[1].y = 60;
     flagClose(dots, r);
     assert.deepEqual(dots.map(d => d.flags), [['weak'], [], [], []]);
