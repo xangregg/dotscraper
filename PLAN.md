@@ -6417,7 +6417,41 @@ page-filled ring and not a fully hidden dot, and nothing when the page is a fill
 and no dot above the swarms.
 
 Left:
-- mitochondria's 6 extras by the median bars, and the 39 misses in the swarms' cores.
+- mitochondria's 6 extras by the median bars, and the 39 misses in the swarms' cores (taken up 2026-12-02, below).
+
+#### mitochondria's cores: patches of fill no dot covers (2026-12-02)
+
+The truth is y per lane, so a miss can't be placed in x; the yardstick was the per-lane count deficit (4, 13, 6, 10:
+33 in all) and, in 2D, a synthetic swarm like it (four lanes of 125 dots at r 9.84, rings 1.3 px, fills in random
+drawing order, seeds 1–3), where each missed dot is classed by what shows of it. There, R 0.743, and of the 385
+misses 132 show nothing, 22 fill alone, 45 ring alone and 186 both. Births tried at the true centers of the misses
+that show 60 px or more mostly pay by thousands of t units: the loss is right, the fit doesn't propose them. In
+mitochondria, 18 patches of 15 px or more of a colored fill lay outside every fitted dot.
+
+Kept: fit.js fillPatches. For outlined dots of a few fills (families.js outlinedEstimate gives the estimate
+`fillPix`, the pixels within FILL_TOL of a fill, unless a fill is the page), the patches of fill pixels that are
+unmasked and under no dot (transmittance 1) are tried as dots at their deepest pixel, after the ring births of each
+round, when at least PATCH_MIN_DEPTH_RADII (0.3 r, city-block) deep and PATCH_MIN_AREA_RADII2 (0.15 r²) large, so
+that a fill's gray in antialiased text and lines doesn't pass. Bench: mitochondria 440 -> 450 found, P 0.986 ->
+0.989, R 0.918 -> 0.941 (lanes 113/114, 118/128, 100/104, 119/127; y rmse 0.451 -> 0.567 over the dots matched); no
+other row moved. Synthetic swarm: R 0.743 -> 0.754. In the app the fit finds the same 450.
+
+Tried, not kept:
+- The patches tried before the ring births instead of after: synthetic R 0.767, but in mitochondria they took the
+  place of ring births (288 tries, 158 kept; 445 found, the gray lane 4 fewer).
+- A fill value in the fit's image (fitT: each fill's pixels at FILL_T t units over the page's 0, the model's fills
+  drawn at it), so that a dot whose ring is all but hidden pays for the fill it explains. Most of mitochondria's
+  patches were covered then, but the counts moved ±4 a lane run to run, with the gray lane worse (gray is on the
+  page's line to black, so its rings' antialiased edges read as fill); with patches, 435–452 found by FILL_T 20–40,
+  and synthetic R 0.755 against 0.754 without it.
+- Drawing order refined each round (each dot tried in every gap of its neighbors' order) with the first candidates
+  added weakest first, so the most complete rings lie on top: the residual's paired arcs of swapped neighbors went,
+  and mitochondria went to 446 (R 0.932), but synthetic R fell to 0.727 and on the bench pathogen lost 5, grapes 2,
+  three bench1–2 stroke rows 1–3, against droplet1 +4.
+
+Left: 15 patches of 15–72 px stay uncovered in mitochondria. Their dots show almost no ring, so a dot there gains
+less in the ring plane than it costs (650, 735: 240 against 510), and only a fill term in the loss would pay for
+them.
 
 #### The close flag at half the distance (2026-12-02)
 

@@ -71,6 +71,13 @@ const BIRTH_TABU_RADII = 0.5; // × r: failed birth sites are not retried within
 // Their moves are limited so a snapshot of the neighborhood can undo a rejected birth.
 const BIRTH_NEIGHBOR_MOVE_RADII = 0.5; // × r, max distance a neighbor may move while a birth is judged
 const MAX_BIRTHS_PER_ROUND = 200;
+// Outlined dots of a few fill colors: a dot under others whose ring is mostly hidden can still show a patch of its
+// fill that no fitted dot covers, too little ring for ringCenters to find it (mitochondria: crescents of 20–180 px of
+// fill in its swarms' cores). Each such patch is tried as a dot at its deepest pixel. A patch must be thick (its
+// deepest pixel this far from its edge, in city-block distance) and large enough: a fill's gray in antialiased text
+// and lines is thin.
+const PATCH_MIN_DEPTH_RADII = 0.3; // × r
+const PATCH_MIN_AREA_RADII2 = 0.15; // × r², px
 // An opaque dot less visible than this is supported by too little of itself to report: faint antialiased rims of
 // another family's dots made 2–12% visible phantoms (synthetic swarm). Not applied to translucent families, whose
 // rims are read along their own color line: dots under the curve preset's black line, under 15% visible but
@@ -469,6 +476,8 @@ function blurPlane(src, width, height, sigma) {
  * @property {Uint8Array} mask  1 = ignore
  * @property {Float32Array} [D]  the family's overlap count or coverage image: fitDots' first centers come from it
  * @property {Float32Array} [base]  t per pixel under the dots, for outlined dots (style.layered: outline.js)
+ * @property {Uint8Array} [fillPix]  1 where a pixel is one of the dots' fill colors, for outlined dots of a few
+ *   fills: patches of it no dot covers are tried as dots
  * @property {Float32Array} [imgT]  the image's values to compare, if not its projection on the line (opaque
  *   families: coverage against the local background, in color units)
  * @property {{x: number, y: number}[]} [seeds]  px, centers to try first besides Hough's (fitDots)
@@ -1143,7 +1152,74 @@ export function createFit(input, opts = {}) {
                 tabu.push({ x: c.x, y: c.y });
             }
         }
+        // then the fill no dot covers, once the rings have been read (before them, its patches took the place of
+        // births from rings: mitochondria 445 found, its gray lane 4 fewer)
+        for (const c of input.fillPix ? fillPatches() : []) {
+            if (tabu.some(t => Math.hypot(t.x - c.x, t.y - c.y) < BIRTH_TABU_RADII * style.radius))
+                continue;
+            const scoreRect = tryBirth(c.x, c.y, style.layered ? bestZ(c.x, c.y) : undefined);
+            if (scoreRect) {
+                added++;
+                forgetTabu(tabu, scoreRect);
+            }
+            else {
+                tabu.push({ x: c.x, y: c.y });
+            }
+        }
         return added;
+    }
+
+    // Patches of fill no dot covers (input.fillPix, unmasked, where the model's transmittance is still 1), each as
+    // {x, y} at its deepest pixel, when thick and large enough (PATCH_MIN_DEPTH_RADII, PATCH_MIN_AREA_RADII2).
+    // O(pixels).
+    function fillPatches() {
+        const free = new Uint8Array(n);
+        for (let p = 0; p < n; p++)
+            free[p] = input.fillPix[p] && weight[p] && model.transmittance[p] >= 1 ? 1 : 0;
+        // city-block distance to the nearest pixel outside, in two passes
+        const dist = new Float32Array(n);
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const p = y * width + x;
+                if (free[p])
+                    dist[p] = Math.min(x > 0 ? dist[p - 1] : 0, y > 0 ? dist[p - width] : 0) + 1;
+            }
+        }
+        for (let y = height - 1; y >= 0; y--) {
+            for (let x = width - 1; x >= 0; x--) {
+                const p = y * width + x;
+                if (free[p])
+                    dist[p] = Math.min(dist[p], (x < width - 1 ? dist[p + 1] : 0) + 1, (y < height - 1 ? dist[p + width] : 0) + 1);
+            }
+        }
+        const minDepth = PATCH_MIN_DEPTH_RADII * style.radius;
+        const minArea = PATCH_MIN_AREA_RADII2 * style.radius * style.radius;
+        const seen = new Uint8Array(n);
+        const out = [];
+        for (let p0 = 0; p0 < n; p0++) {
+            if (!free[p0] || seen[p0])
+                continue;
+            const stack = [p0];
+            seen[p0] = 1;
+            let area = 0;
+            let deepest = p0;
+            while (stack.length) {
+                const q = stack.pop();
+                area++;
+                if (dist[q] > dist[deepest])
+                    deepest = q;
+                const x = q % width;
+                for (const nb of [x > 0 ? q - 1 : -1, x < width - 1 ? q + 1 : -1, q - width, q + width]) {
+                    if (nb >= 0 && nb < n && free[nb] && !seen[nb]) {
+                        seen[nb] = 1;
+                        stack.push(nb);
+                    }
+                }
+            }
+            if (area >= minArea && dist[deepest] >= minDepth)
+                out.push({ x: deepest % width + 0.5, y: Math.floor(deepest / width) + 0.5 });
+        }
+        return out;
     }
 
     // Missing dots, (t − t̂)/Δt on unmasked pixels with Δt what one more dot would add at the pixel's current depth,

@@ -45,6 +45,8 @@ import {
  *   dots divided out, or the family's own virtual image)
  * @property {Float32Array} [base]  families.js, outlines: per pixel, what lies under the rings
  * @property {Uint8Array} [outlineMask]  families.js, outlines: the mask the rings bring (layers.js buildMask)
+ * @property {Uint8Array|null} [fillPix]  families.js, outlines of a few fills: 1 where a pixel is a fill's color
+ *   (fit.js tries the patches no dot covers as dots)
  * @property {number[][]|null} [fillFamilies]  0–255, the fill colors of one family's dots (outlined dots of a few
  *   colors; a palette's, once fitted)
  * @property {boolean} [palette]  families.js: dots of many distinct colors, split by color after the fit

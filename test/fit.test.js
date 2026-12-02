@@ -280,6 +280,45 @@ test('opaque outlined dots: one hidden under another at the same place goes, tho
     assert.equal(two.deaths(), 0);
 });
 
+test('outlined dots of a few fills: a dot whose ring is hidden but for slivers is born where its fill shows', () => {
+    // before: mitochondria's swarms kept patches of fill no dot covered, their dots' rings too hidden for ringCenters
+    const S = 72;
+    const C = 36;
+    const T_BLACK = 255 * Math.sqrt(3);
+    const style = { color: [0, 0, 0], alpha: 0, radius: 10, blur: 0.6, measuredLevels: 1, ring: { inner: 0.85, alpha: 1 }, layered: { fillAlpha: 1, ringT: T_BLACK } };
+    const base = new Float32Array(S * S);
+    // four dots over the hidden one, 14.5 px from it on the diagonals: its ring shows in 3° slivers between them,
+    // and 68 px of its fill in the middle
+    const tops = [0, 1, 2, 3].map(k => ({ x: C + 14.5 * Math.cos(Math.PI * (k + 0.5) / 2), y: C + 14.5 * Math.sin(Math.PI * (k + 0.5) / 2), z: k + 2 }));
+    const m = createOutlineModel(base, S, S, { radius: 10, ring: style.ring, fillAlpha: 1, ringT: T_BLACK, blur: 0.6 });
+    m.addAll([{ x: C, y: C, z: 1 }, ...tops]);
+    const imgT = Float32Array.from(m.image.data);
+    // fill: inside a dot and not ring
+    const fillPix = new Uint8Array(S * S);
+    for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+            const inside = [{ x: C, y: C }, ...tops].some(d => Math.hypot(x + 0.5 - d.x, y + 0.5 - d.y) < 10);
+            fillPix[y * S + x] = inside && imgT[y * S + x] < 0.1 * T_BLACK ? 1 : 0;
+        }
+    }
+    const fitWith = fp => {
+        const fit = createFit({
+            image: { width: S, height: S, data: new Uint8ClampedArray(4 * S * S) }, style, base, imgT, fillPix: fp,
+            D: Float32Array.from(imgT, v => v / T_BLACK), line: { B: [255, 255, 255], u: [1, 1, 1].map(v => v / Math.sqrt(3)) },
+            mask: new Uint8Array(S * S),
+        });
+        for (const t of tops)
+            fit.add(t.x, t.y, t.z);
+        fit.births([]);
+        return fit.dots();
+    };
+    assert.equal(fitWith(undefined).length, 4, 'the rings alone show too little of it');
+    const dots = fitWith(fillPix);
+    assert.equal(dots.length, 5);
+    const born = dots.find(d => Math.hypot(d.x - C, d.y - C) < 1);
+    assert.ok(born, `dots ${dots.map(d => `${d.x.toFixed(1)},${d.y.toFixed(1)}`)}`);
+});
+
 test('regression: opaque dots in a JPEG, larger and softer than the model, aren\'t doubled (tegner, reward)', () => {
     // half the dots 0.6 px larger than the others, blurred and saved as a JPEG: a second dot a few tenths of a radius
     // from the first fills the edge the model's disc misses, and paid for itself (8 of 18 here)

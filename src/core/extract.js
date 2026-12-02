@@ -265,7 +265,7 @@ export function maskOptions(axes, exclude, clips = clipEdges(axes), strokes = nu
  * @returns {import('./fit.js').FitInput}
  */
 export function fitInput(image, est, mask, style = est.style) {
-    return { image, style, line: est.familyMeasure.line, mask, D: est.D, imgT: est.fitT, base: est.base, seeds: est.seeds };
+    return { image, style, line: est.familyMeasure.line, mask, D: est.D, imgT: est.fitT, base: est.base, fillPix: est.fillPix, seeds: est.seeds };
 }
 
 /**

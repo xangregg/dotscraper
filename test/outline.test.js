@@ -933,7 +933,8 @@ test('regression: mitochondria, packed swarms of four fills in thin black rings'
     const results = extractAll(image);
     const lanes = laneCentersFromDots(results.flatMap(r => r.fit.dots.map(d => d.x)), 4);
     const r = laneRow('mitochondria', px.dots, lanes, results, 0);
-    assert.ok(r.precision >= 0.98 && r.recall >= 0.9, `P ${r.precision} R ${r.recall} (${r.found} found)`);
+    // (R 0.918 before patches of fill no dot covered were tried as dots: fit.js fillPatches)
+    assert.ok(r.precision >= 0.98 && r.recall >= 0.935, `P ${r.precision} R ${r.recall} (${r.found} found)`);
     // before: the S of each NS label above the swarms, a page-filled bowl in black, was two dots (the truth's top
     // dot is at y 372 px)
     const high = results.flatMap(r => r.fit.dots).filter(d => d.y < 300);

@@ -4,7 +4,7 @@
 // one family on a virtual image of their counts (colormap.js). Dots whose fills vary under a dark outline are fitted
 // by their rings, in drawing order, with the fill colors projected out (outline.js).
 
-import { colorDistance, sub } from './image.js';
+import { colorDistance, colorMask, sub } from './image.js';
 import { scanOf, backgroundColor, flatMask, solidRegion, isThin } from './scan.js';
 import { measureFamily, alongLine } from './levels.js';
 import { colorClusters, familyRings, siblingRadius, SIBLING_RADIUS_TOL, SPECK_RADIUS_RATIO } from './opaque.js';
@@ -398,6 +398,17 @@ function outlinedEstimate(image, background, found) {
     // discrete fill colors (two groups under gray rings), for dotFamilies after the fit; null for a scale or one
     const oneColor = found.plane?.oneColor ?? false;
     const fills = found.palette ?? (!found.plane || oneColor ? null : fillFamilies(image));
+    // the fills' pixels, for births where they show and no dot covers them (fit.js fillPatches); none when a fill is
+    // the page, which would be uncovered everywhere (hair1)
+    let fillPix = null;
+    if (fills && !fills.some(c => colorDistance(c, background.color) <= FILL_TOL)) {
+        fillPix = new Uint8Array(n);
+        for (const c of fills) {
+            const m = colorMask(image, c, FILL_TOL);
+            for (let p = 0; p < n; p++)
+                fillPix[p] |= m[p];
+        }
+    }
     const notes = [
         found.palette
             ? `Outlined dots of ${fills.length} fill colors (${fills.map(c => c.map(Math.round).join(', ')).join('; ')}): each pixel is read as how far it is from the fill color near it toward black, so the fills drop out, the dots are fitted by their rings in drawing order, and each dot's color is read from its fill where it shows.`
@@ -415,7 +426,7 @@ function outlinedEstimate(image, background, found) {
         // one candidate, so the app fits one family
         candidates: [{ kind: 'outline', radius: ring.radius, levels: [], fit: { alpha: ring.alpha }, oneColor, fillColors: fills?.length ?? 0 }],
         familyMeasure: { kind: 'outline', line, levels: [] },
-        style, D, fitT, base, outlineMask: mask,
+        style, D, fitT, base, fillPix, outlineMask: mask,
         fillFamilies: fills,
         isolated: found.isolated.map(c => ({ cx: c.x, cy: c.y, r: c.r })),
         edge: null, scale: 'outline', notes,
