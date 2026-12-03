@@ -72,6 +72,28 @@ test('regression: a dot missing from a stack 6 deep is born (births count in loc
     assert.equal(inStack.length, 6);
 });
 
+test('onStep reports the candidates, each sweep, each birth and each round, and changes nothing', () => {
+    // the stack 6 deep of the test above: some of its dots are found only by births
+    const rng = createRng(21);
+    const points = Array.from({ length: 6 }, () => ({ x: 110 + 3 * rng.uniform(), y: 90 + 3 * rng.uniform() }));
+    points.push({ x: 40, y: 40 }, { x: 50, y: 45 }, { x: 180, y: 140 });
+    const { input } = prepare(spec(points));
+    const steps = [];
+    const res = fitDots(input, { onStep: s => steps.push(s) });
+    const plain = fitDots(input);
+    assert.deepEqual(res.dots.map(d => [d.x, d.y]), plain.dots.map(d => [d.x, d.y]));
+    assert.equal(steps[0].kind, 'candidates');
+    assert.equal(steps[0].dots.length, res.log.find(e => e.stage === 'candidates').dots);
+    const born = res.log.filter(e => e.stage === 'round' || e.stage === 'radius').reduce((a, e) => a + e.born, 0);
+    const births = steps.filter(s => s.kind === 'birth');
+    assert.ok(born > 0, 'no births to report');
+    assert.equal(births.length, born);
+    for (const b of births)
+        assert.ok(b.dots.some(d => d.id === b.site.id), `birth ${b.site.id} not among its step's dots`);
+    assert.equal(steps.filter(s => s.kind === 'round').length, res.log.filter(e => e.stage === 'round').length);
+    assert.ok(steps.some(s => s.kind === 'sweep'));
+});
+
 test('the radius refit corrects a radius set 0.5 px too large', () => {
     const rng = createRng(22);
     const points = scatterPoints(rng, { n: 12, box: [20, 20, 200, 160] });

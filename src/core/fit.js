@@ -517,13 +517,20 @@ function blurPlane(src, width, height, sigma) {
  */
 
 /**
+ * @typedef {object} FitStep
+ * @property {'candidates'|'sweep'|'birth'|'round'} kind
+ * @property {{id: number, x: number, y: number}[]} dots  px, all of them after the step; ids last while a dot does
+ * @property {{id: number, x: number, y: number}} [site]  a birth's: the new dot's id and where it was tried (px)
+ */
+
+/**
  * A fit in progress: the image along the color line, the weights, the incremental model, and the dots.
  *
  * @param {FitInput} input
- * @param {{fewerDoubles?: boolean}} [opts]  fitDots'
+ * @param {{fewerDoubles?: boolean, onStep?: function(FitStep): void}} [opts]  fitDots'
  * @returns {object}  the fit's state and steps: style (live: the radius is refitted), lambda, weight and imgT (per
  *   pixel); add, remove, refineAll, refineDot, pin, tether, births, splits, deaths, merges, fitFills, refitRadius, ringless, bestZ;
- *   totalLoss, assess, birthFailures, modelImage, dots, ids, position, near. Each is documented where it is defined.
+ *   totalLoss, assess, birthFailures, modelImage, dots, ids, position, near, step. Each is documented where it is defined.
  */
 export function createFit(input, opts = {}) {
     const { image, line, mask } = input;
@@ -553,6 +560,10 @@ export function createFit(input, opts = {}) {
     const fitColor = style.fitColor ?? style.color;
     const fillT = FILL_LEVEL * colorDistance(B, fitColor);
     const pos = new Map(); // id → { x, y }
+    // every sweep and birth as it happens, with the dots' ids so a tool can follow each dot (tools/fit-movie.mjs);
+    // nothing is copied without opts.onStep
+    const onStep = opts.onStep;
+    const step = (kind, site) => onStep({ kind, site, dots: [...pos].map(([id, p]) => ({ id, x: p.x, y: p.y })) });
     const shownT = new Float32Array(n).fill(NaN); // the transmittance each pixel shows, once read (imageT)
     const pinned = new Set(); // ids placed by hand: refinement leaves them where they are
     const tethers = new Map(); // id → { x, y, reach }: a dot put by hand that refinement keeps within reach (px) of there
@@ -655,6 +666,8 @@ export function createFit(input, opts = {}) {
                 if (pos.has(id) && !pinned.has(id) && refineDot(id, sweep === 0 ? FIRST_SWEEP_STEP : RESWEEP_FIRST_STEP) >= CONVERGED_MOVE)
                     moved.push(pos.get(id));
             }
+            if (onStep)
+                step('sweep');
             if (!moved.length)
                 return sweep + 1;
             active = new Set();
@@ -1044,8 +1057,11 @@ export function createFit(input, opts = {}) {
             refineDot(id, RESWEEP_FIRST_STEP, slack);
         const born = pos.get(id);
         const cost = doublePrice ? prices([id, ...neighbors]) - priced : lambda;
-        if (before - loss(scoreRect) > cost && visibleFraction(born.x, born.y) >= minVisible && filled(born.x, born.y))
+        if (before - loss(scoreRect) > cost && visibleFraction(born.x, born.y) >= minVisible && filled(born.x, born.y)) {
+            if (onStep)
+                step('birth', { id, x, y });
             return scoreRect;
+        }
         model.restore(snap);
         pos.delete(id);
         for (const [nid, p0] of saved)
@@ -1697,6 +1713,8 @@ export function createFit(input, opts = {}) {
         position: id => pos.get(id),
         /** ids of dots within distance d of (x, y) */
         near,
+        /** report the dots as they are to opts.onStep, as stage `kind` */
+        step: kind => onStep?.({ kind, dots: [...pos].map(([id, p]) => ({ id, x: p.x, y: p.y })) }),
     };
 }
 
@@ -1708,6 +1726,9 @@ export function createFit(input, opts = {}) {
  * @param {boolean} [opts.refitRadius]  default true
  * @param {{x: number, y: number}[]} [opts.initial]  start from these centers instead of the Hough candidates
  * @param {boolean} [opts.fewerDoubles]  a dot overlapping another of its family must explain more (DOUBLE_PRICE)
+ * @param {function(FitStep): void} [opts.onStep]  every step, unthrottled: the candidates, each refinement sweep,
+ *   each birth and the dots each round leaves (deaths and merges done); a fit run again larger (doubled dots) starts
+ *   again with its own candidates
  * @param {function({stage: string, round: number, dots: {x: number, y: number}[], loss: number}): void} [onProgress]
  *   called as the fit goes, at most every PROGRESS_INTERVAL ms
  * @returns {FitResult}
@@ -1826,6 +1847,7 @@ function fitOnce(input, opts, onProgress) {
         : houghCenters(input.D, fit.weight, width, height, st.radius), input.seeds, st.radius);
     for (const c of initial)
         fit.add(c.x, c.y);
+    fit.step('candidates');
     log.push({ stage: 'candidates', dots: initial.length });
     report('candidates', 0, true);
     let tabu = [];
@@ -1855,6 +1877,7 @@ function fitOnce(input, opts, onProgress) {
         const td = Date.now();
         const died = fit.deaths();
         const merged = fit.merges();
+        fit.step('round');
         log.push({ stage: 'round', round, sweeps, born, split, relocated, failed: fit.birthFailures, died, merged, dots: fit.ids().length, msRefine, msBirths, msDeathsMerges: Date.now() - td });
         report('round', round, true);
         if (!born && !split && !relocated && !died && !merged)

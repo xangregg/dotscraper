@@ -79,6 +79,8 @@ bench-d3/               d3's renderings on a canvas (make.html, make.js; node be
 tools/check-page.mjs    headless-Chrome page check (copied from lafspline)
 tools/png.mjs           PNG read/write and JPEG read for tools and tests (pngjs, jpeg-js)
 tools/mem-guard.mjs     preload that kills a node process past a memory limit (runaway tests and mutation checks)
+tools/gif.mjs           animated GIF encoder (only the changed box per frame) and decoder, for tools and tests
+tools/fit-movie.mjs     a close-up GIF of one family's fit, step by step (fit.js fitDots' opts.onStep)
 tools/measure-dots.mjs  phase 0 measurement of a translucent dot family (levels, alpha, radius, blur)
 tools/truth-csv.mjs     truth sets in data units (benchN/data.csv) and their pixel positions through the plot area
 tools/truth-json.mjs    truth placed by hand (Save truth JSON, px, in bench-local/truth/ and bench-nature/truth/); run
@@ -106,6 +108,11 @@ test/*.test.js          node:test + node:assert/strict
   --eval '<js expr>' --screenshot out.png [--dark] [--width px]` (`--width` for narrow layouts; default 1280). Exits 1 on any console error, exception, or failed load.
 - Test image list: after adding an image to `bench-local/`, `npm run images:index` (the test suite fails if
   `bench-local/index.json` is stale). Servers that don't list directories (WebStorm's built-in one) need it.
+- Fit movie: `node tools/fit-movie.mjs <image> [--family k] [--crop x,y,w,h | --window w,h] [--scale n] [--pixels]
+  [--out a.gif] [--sheet b.png]` draws the image, the candidates, the sweeps and each birth in a crop (by default
+  the 180 × 120 px window where the most dots are born), 4×; `--pixels` enlarges by squares instead of smoothing.
+  `media/fit-alpha-heavy2.gif` is bench-d3/alpha-heavy.png's, crop 200,100,180,120. For Bluesky, convert it to MP4
+  (ffmpeg): it shows uploaded GIFs as video anyway.
 - Consistency check without ground truth: `node tools/compare-fits.mjs a.png b.png` fits two renderings of one
   graph, estimates the scale and offset between them, and reports how well the dots agree.
 - Model vs Chrome canvas (server running): `npm run check:page -- http://localhost:8003/tools/render-check.html
