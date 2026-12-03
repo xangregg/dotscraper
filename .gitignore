@@ -17,3 +17,5 @@ bench-pmc/truth/reading-10.1523-JNEUROSCI.1153-24.2024.json
 bench-collage.png
 tools/bench-collage.py
 tools/bench-collage-crops.json
+# movies made by tools/fit-movie.mjs, for sharing: local only
+media/
